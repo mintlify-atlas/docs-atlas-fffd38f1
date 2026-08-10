@@ -1,0 +1,217 @@
+---
+title: "TornadoVM CUDA Backend: NVIDIA GPU Acceleration Guide"
+sidebarTitle: "CUDA Backend"
+description: "Install and configure TornadoVM's CUDA backend for NVIDIA GPUs, including PTX codegen, Tensor Core MMA, cuBLAS, cuFFT, cuDNN, and CUDA Graphs."
+---
+
+The TornadoVM CUDA backend is the deepest integration with the NVIDIA hardware and software ecosystem available from the JVM. It compiles Java bytecode through the Graal IR to **CUDA PTX**, hands the PTX to **NVRTC** for JIT compilation to a device-specific cubin, and then dispatches the resulting native kernel on a CUDA stream — all automatically, with no CUDA C to write. Beyond basic JIT code generation, the CUDA backend also exposes the full NVIDIA library ecosystem — cuBLAS, cuBLASLt, cuFFT, cuDNN, cuSPARSE, and CUTLASS — as first-class `TaskGraph` library tasks that share device buffers and a CUDA stream with your generated kernels, plus `mma.sync` Tensor Core intrinsics accessible directly from `KernelContext`.
+
+## Prerequisites
+
+Before installing the CUDA backend, ensure the following are available on your system:
+
+<CardGroup cols={2}>
+  <Card title="NVIDIA GPU" icon="microchip">
+    Any CUDA-capable NVIDIA GPU. Tensor Core features require Volta architecture (sm_70) or newer; FP16 GemmEx requires Ampere (sm_80) or newer.
+  </Card>
+  <Card title="CUDA Toolkit" icon="wrench">
+    Install the CUDA Toolkit from [developer.nvidia.com/cuda-downloads](https://developer.nvidia.com/cuda-downloads). The toolkit must include `nvrtc` (NVIDIA Runtime Compilation). `/usr/local/cuda` or `$CUDA_PATH` must be set.
+  </Card>
+  <Card title="JDK 21 or JDK 25" icon="java">
+    `JAVA_HOME` must point to a JDK 21 or JDK 25 installation (OpenJDK or GraalVM). Graal-based JDK 21 enables additional optimisations.
+  </Card>
+  <Card title="GCC/G++ ≥ 13" icon="gear">
+    Required to build the native JNI bridges (`cuda-jni`, `cublas-jni`, `cufft-jni`, `cudnn-jni`, `cusparse-jni`, `cutlass-jni`).
+  </Card>
+</CardGroup>
+
+<Note>
+  For systems with multiple CUDA toolkits installed, TornadoVM resolves the toolkit from `/usr/local/cuda` first, then falls back to the `$CUDA_PATH` environment variable. Set `CUDA_PATH` explicitly if your toolkit lives elsewhere.
+</Note>
+
+## Installation
+
+<Tabs>
+  <Tab title="SDKMAN!">
+    The fastest way to get started — downloads a prebuilt SDK that includes the CUDA backend, NVRTC JNI bridges, and all library-task JNI modules:
+
+    ```bash
+    sdk install tornadovm 5.2.0-cuda
+    ```
+
+    After installation, activate the SDK and verify your device:
+
+    ```bash
+    sdk use tornadovm 5.2.0-cuda
+    tornado --devices
+    ```
+  </Tab>
+  <Tab title="Installer Script">
+    Builds TornadoVM from source and configures only the CUDA backend:
+
+    ```bash
+    ./bin/tornadovm-installer --jdk jdk21 --backend cuda
+    ```
+
+    To combine CUDA with OpenCL on the same machine:
+
+    ```bash
+    ./bin/tornadovm-installer --jdk jdk21 --backend opencl,cuda
+    ```
+  </Tab>
+  <Tab title="Make">
+    Direct Make target for contributors building from source:
+
+    ```bash
+    make BACKEND=cuda
+    ```
+
+    Or use the dedicated shortcut:
+
+    ```bash
+    make cuda
+    ```
+
+    Both targets call `bin/compile --jdk jdk21 --backend cuda` internally.
+  </Tab>
+</Tabs>
+
+<Warning>
+  Build the CUDA backend in isolation (`make BACKEND=cuda`) when running CUDA-specific unit tests. With both CUDA and OpenCL backends installed, the test harness may silently dispatch to the OpenCL device and produce false-positive results for CUDA-only features like library tasks and Tensor Core intrinsics.
+</Warning>
+
+## Verifying the Backend
+
+After installation, confirm that the CUDA driver is visible and your GPU is enumerated:
+
+```bash
+tornado --devices
+```
+
+Expected output for a system with a single NVIDIA GPU:
+
+```
+Number of Tornado drivers: 1
+Driver: CUDA
+  0: CUDA -- NVIDIA GeForce RTX 4090 (available)
+       Global Memory Size: 24576 MB
+       Local Memory Size: 48 KB
+       Max Work-Group Size: 1024
+       Max Compute Units: 128
+```
+
+To print the generated PTX for any kernel, add `--printKernel`:
+
+```bash
+tornado --printKernel -m tornado.examples/uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
+```
+
+## JIT Compilation Pipeline
+
+The CUDA backend follows a four-stage compilation chain at runtime:
+
+<Steps>
+  <Step title="Java Bytecode → Graal IR">
+    The method annotated as a TornadoVM task is parsed by GraalVM's bytecode parser. Loops with `@Parallel` annotations and `KernelContext` accesses are identified and lifted into GPU-parallel IR nodes.
+  </Step>
+  <Step title="Graal IR → CUDA PTX">
+    The CUDA-specific lowering pass (`CUDABackend`, `CUDALIRStmt`) serialises the IR to CUDA PTX assembly — a portable virtual-ISA for NVIDIA GPUs. MMA nodes (`CUDAMMAComputeNode`, `CUDAMMALoadANode`, `CUDAMMAStoreNode`) are lowered to `mma.sync` PTX instructions.
+  </Step>
+  <Step title="PTX → cubin via NVRTC">
+    `CUDAJIT` hands the PTX string to the NVRTC runtime (`nvrtcCompileProgram`), which performs JIT compilation to a device-specific cubin binary specialised for the active GPU's compute capability.
+  </Step>
+  <Step title="cubin Loaded & Dispatched">
+    `CUDACodeCache` caches the compiled cubin. On subsequent executions the cache is checked first; compilation is skipped unless the kernel's inputs or compilation flags change.
+  </Step>
+</Steps>
+
+## CUDA-Specific Features
+
+### Library Tasks: cuBLAS, cuFFT, cuDNN, cuSPARSE, CUTLASS
+
+Library tasks let you call tuned NVIDIA libraries from the same `TaskGraph` as your JIT-compiled Java kernels. All library calls share TornadoVM-managed device buffers on a single CUDA stream — no extra copies, no host synchronisation required between a kernel and a library call.
+
+```java
+TaskGraph tg = new TaskGraph("ml_pipeline")
+    .transferToDevice(DataTransferMode.EVERY_EXECUTION, input, weights)
+    // JIT-compiled Java preprocessing kernel
+    .task("preprocess", Kernels::normalize, input)
+    // Native cuBLAS SGEMM on the same device buffer
+    .libraryTask("gemm", CuBlas::cublasSgemm,
+            CUBLAS_OP_N, CUBLAS_OP_N, m, n, k,
+            alpha, weights, lda, input, ldb, beta, output, ldc)
+    // JIT-compiled Java activation kernel
+    .task("activate", Kernels::relu, output)
+    .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+```
+
+<Accordion title="Available library task providers">
+  | Provider | Operations |
+  |---|---|
+  | **cuBLAS** | SGEMV, SGEMM (single-precision) |
+  | **cuBLASLt** | TF32 and FP16 GemmEx on Tensor Cores; fused `BIAS` / `GELU_BIAS` epilogues; plan caching |
+  | **cuFFT** | C2C, R2C/C2R, Z2Z transforms (1D and 2D); FFT-filter pipelines with JIT kernels |
+  | **cuDNN** | Deep-learning primitives via the cuDNN graph API; fused scaled-dot-product (flash) attention via `cudnn-frontend` |
+  | **cuSPARSE** | Sparse-matrix operations |
+  | **CUTLASS** | Templated GEMM kernels with Tensor Core support |
+
+  New providers implement `TornadoLibraryProvider` and are discovered via Java `ServiceLoader` — no core runtime changes required.
+</Accordion>
+
+### Tensor Core MMA Intrinsics
+
+`KernelContext` exposes `mma.sync` Tensor Core instructions directly from Java. FP16 (`m16n8k16` → FP32) and INT8 (`m16n8k32` → INT32) shapes are supported, with swizzled shared-memory staging:
+
+```java
+void tensorCoreKernel(KernelContext ctx, HalfFloatArray a, HalfFloatArray b, FloatArray c) {
+    // Load A and B fragments into warp-level registers
+    int fragA = ctx.mmaLoadA(a, /* row */ ctx.localIdx, /* stride */ 16);
+    int fragB = ctx.mmaLoadB(b, /* row */ ctx.localIdx, /* stride */ 8);
+    // Multiply-accumulate: fragD = fragA * fragB + fragC
+    int fragD = ctx.mma(fragA, fragB, /* accum */ 0);
+    // Store result
+    ctx.mmaStore(c, fragD, /* row */ ctx.localIdx, /* stride */ 8);
+}
+```
+
+<Note>
+  Tensor Core MMA intrinsics require a Volta (sm_70) or newer GPU. The Graal lowering phase emits `CUDAMMAComputeNode`, `CUDAMMALoadANode`, and `CUDAMMAStoreNode` IR nodes, which are serialised to `mma.sync.aligned` PTX instructions by `CUDATensorCoreSupportPhase`.
+</Note>
+
+### CUDA Graphs
+
+CUDA Graphs allow the entire pipeline — JIT kernels, library tasks, and memory transfers — to be recorded once and replayed with a single `cuGraphLaunch`, eliminating per-iteration kernel launch overhead:
+
+```java
+try (TornadoExecutionPlan plan = new TornadoExecutionPlan(tg.snapshot())) {
+    // Record the graph on first call; replay on all subsequent calls
+    plan.withCUDAGraph().execute();
+}
+```
+
+<Tip>
+  CUDA Graphs provide the largest speedup for pipelines with many short kernels or where host-side Python-style loop overhead is the bottleneck. For long-running single kernels, the benefit is smaller but the API is identical.
+</Tip>
+
+## Environment Variables and Build Flags
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CUDA_PATH` | `/usr/local/cuda` | Path to the CUDA Toolkit installation |
+| `TORNADO_DEVICE_MEMORY` | System default | Override device memory limit, e.g. `-Dtornado.device.memory=8GB` |
+| `MACOSX_DEPLOYMENT_TARGET` | Host macOS version | Not used for CUDA (Linux/Windows only) |
+
+## Running Examples
+
+```bash
+# Matrix-vector multiply on the CUDA backend
+tornado --printKernel \
+  -m tornado.examples/uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
+
+# NBody simulation
+tornado \
+  -m tornado.examples/uk.ac.manchester.tornado.examples.compute.NBody --params="16384 10"
+
+# Run unit tests against the CUDA backend only
+tornado-test --ea --verbose
+```

@@ -1,0 +1,229 @@
+---
+title: "TaskGraph: Build and Configure GPU Task Graphs API"
+sidebarTitle: "Task Graph"
+description: "Complete reference for the TaskGraph class — the primary API for composing, configuring, and managing GPU-accelerated tasks in TornadoVM."
+---
+
+`TaskGraph` is the central building block of every TornadoVM program. It is a fluent, mutable container that accumulates tasks (Java method references), data-transfer directives, and device hints into a named graph. Once the graph is fully specified, calling `snapshot()` seals it into an immutable form that can be handed to a `TornadoExecutionPlan` for execution. Because `TaskGraph` is itself mutable, you can modify it between snapshot calls — enabling dynamic workloads — without affecting any previously snapshotted graphs that are already in flight.
+
+<Note>
+Every task name within a single `TaskGraph` must be unique. Registering two tasks with the same `id` throws a `TornadoTaskRuntimeException` at runtime. Prefix task IDs with a short namespace (e.g. `"myGraph.add"`) to avoid collisions when composing multiple graphs.
+</Note>
+
+## Constructor
+
+<ParamField path="TaskGraph(String name)" type="constructor">
+  Creates a new, empty task graph with the given name. The name is used as an identifier in logging, profiler output, and when addressing individual tasks from an execution plan (e.g. `"graphName.taskId"`).
+
+  ```java
+  TaskGraph tg = new TaskGraph("vectorOps");
+  ```
+</ParamField>
+
+---
+
+## Adding Tasks
+
+TornadoVM maps each overloaded `task()` variant to the number of parameters your kernel method accepts. All variants return `this`, enabling fluent chaining.
+
+<ParamField path="task(String id, Task code)" type="TaskGraph">
+  Adds a zero-argument task. Useful for side-effect-free initialization kernels that operate entirely on device-side state.
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `id` | `String` | Unique task identifier within this graph. |
+  | `code` | `Task` | A reference to a Java method with no parameters. |
+</ParamField>
+
+<ParamField path="task(String id, Task1<T1> code, T1 arg)" type="TaskGraph">
+  Adds a task with one typed argument. The generic type `T1` is inferred from the argument.
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `id` | `String` | Unique task identifier. |
+  | `code` | `Task1<T1>` | Method reference — e.g. `MyKernels::vectorAdd`. |
+  | `arg` | `T1` | The single argument passed to the kernel. |
+</ParamField>
+
+<ParamField path="task(String id, Task2<T1,T2> code, T1 arg1, T2 arg2)" type="TaskGraph">
+  Adds a task with two typed arguments. The pattern extends uniformly through `Task3`, `Task4`, ... up to `Task20`, each accepting the corresponding number of typed positional arguments.
+</ParamField>
+
+<Tip>
+TornadoVM ships typed variants from `Task` (zero args) through `Task20` (twenty args). Choose the overload whose arity matches your kernel signature exactly — the compiler uses the type parameters to infer argument layouts for the JIT.
+</Tip>
+
+<Expandable title="Full task() arity reference (Task through Task20)">
+
+| Variant | Functional interface | Arguments |
+|---------|---------------------|-----------|
+| `task(id, Task, ...)` | `Task` | 0 |
+| `task(id, Task1<T1>, T1)` | `Task1` | 1 |
+| `task(id, Task2<T1,T2>, T1, T2)` | `Task2` | 2 |
+| `task(id, Task3<T1,T2,T3>, ...)` | `Task3` | 3 |
+| `task(id, Task4<…>, ...)` | `Task4` | 4 |
+| `task(id, Task5<…>, ...)` | `Task5` | 5 |
+| `task(id, Task6<…>, ...)` | `Task6` | 6 |
+| `task(id, Task7<…>, ...)` | `Task7` | 7 |
+| `task(id, Task8<…>, ...)` | `Task8` | 8 |
+| `task(id, Task9<…>, ...)` | `Task9` | 9 |
+| `task(id, Task10<…>, ...)` | `Task10` | 10 |
+| `task(id, Task11<…>, ...)` | `Task11` | 11 |
+| `task(id, Task12<…>, ...)` | `Task12` | 12 |
+| `task(id, Task13<…>, ...)` | `Task13` | 13 |
+| `task(id, Task14<…>, ...)` | `Task14` | 14 |
+| `task(id, Task15<…>, ...)` | `Task15` | 15 |
+| `task(id, Task16<…>, ...)` | `Task16` | 16 |
+| `task(id, Task17<…>, ...)` | `Task17` | 17 |
+| `task(id, Task18<…>, ...)` | `Task18` | 18 |
+| `task(id, Task19<…>, ...)` | `Task19` | 19 |
+| `task(id, Task20<…>, ...)` | `Task20` | 20 |
+
+All `task()` overloads are available in `uk.ac.manchester.tornado.api.common.TornadoFunctions`.
+
+</Expandable>
+
+---
+
+## Library Tasks
+
+Library tasks invoke functions from external native libraries (e.g., NVIDIA cuBLAS) via a factory interface pattern. The factory lambda receives the typed arguments, calls the native binding, and returns a `TornadoNativeFunction` that the runtime dispatches.
+
+<ParamField path="libraryTask(String id, LibraryTask1<T1> code, T1 arg1)" type="TaskGraph">
+  Adds a single-argument library task. The `LibraryTask1<T1>` functional interface is a factory: it receives `arg1` and produces the native-function descriptor that TornadoVM schedules.
+
+  ```java
+  tg.libraryTask("t0", CuBlas::cublasSgemv, handleWrapper);
+  ```
+
+  Variants exist from `LibraryTask1` through `LibraryTask20`, matching the arity of the underlying library call.
+</ParamField>
+
+<Warning>
+Library tasks are supported only on the CUDA backend when the corresponding native library (e.g., cuBLAS) is installed and discoverable at runtime. Using a library task on the OpenCL or PTX fallback backend will throw a runtime exception.
+</Warning>
+
+---
+
+## Data Transfer
+
+Data transfers between the JVM heap and device memory are declared explicitly on the `TaskGraph`. The runtime uses the specified mode to decide when to perform each copy, eliminating redundant transfers across repeated executions.
+
+<ParamField path="transferToDevice(int mode, Object... objects)" type="TaskGraph">
+  Tags one or more Java objects for upload to the device. The `mode` constant from `DataTransferMode` controls the transfer schedule.
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `mode` | `int` | A `DataTransferMode` constant (see table below). |
+  | `objects` | `Object...` | Varargs list of arrays or TornadoVM typed arrays to upload. |
+</ParamField>
+
+<ParamField path="transferToHost(int mode, Object... objects)" type="TaskGraph">
+  Tags one or more Java objects for readback from the device after kernel execution. Typically called with `EVERY_EXECUTION` for output buffers or `UNDER_DEMAND` when you want to control readback timing explicitly via `TornadoExecutionResult.transferToHost()`.
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `mode` | `int` | A `DataTransferMode` constant. |
+  | `objects` | `Object...` | Varargs list of arrays to read back to host memory. |
+</ParamField>
+
+<ParamField path="persistOnDevice(Object... objects)" type="TaskGraph">
+  Tags objects to remain on the device after execution without being copied back to the host. Equivalent to `transferToHost(DataTransferMode.UNDER_DEMAND, objects)`. Useful for pipeline stages where intermediate buffers feed the next graph without ever touching the CPU.
+</ParamField>
+
+<ParamField path="consumeFromDevice(Object... objects)" type="TaskGraph">
+  Instructs the runtime to consume input objects directly from device memory belonging to a previous task graph, skipping any host-to-device transfer. The objects must have been produced and persisted by a preceding `TaskGraph` execution within the same execution plan.
+</ParamField>
+
+### DataTransferMode Constants
+
+<ResponseField name="FIRST_EXECUTION" type="int = 0">
+  Copies data to/from the device only during the very first execution of the task graph. Subsequent executions reuse the on-device buffer as read-only. Use for constant inputs such as model weights or look-up tables.
+</ResponseField>
+
+<ResponseField name="EVERY_EXECUTION" type="int = 1">
+  Copies data to/from the device on every call to `execute()`. Use for inputs that change between invocations or for output buffers that must always be read back.
+</ResponseField>
+
+<ResponseField name="UNDER_DEMAND" type="int = 2">
+  Suppresses automatic copy-out. Data remains on the device until the programmer explicitly calls `TornadoExecutionResult.transferToHost(objects)`. Use to pipeline multi-graph workflows where intermediate results are consumed on-device.
+</ResponseField>
+
+---
+
+## Snapshotting and Device Selection
+
+<ParamField path="snapshot()" type="ImmutableTaskGraph">
+  Seals the current state of the `TaskGraph` into an `ImmutableTaskGraph`. The immutable snapshot can be passed to a `TornadoExecutionPlan`. The original `TaskGraph` remains mutable and can be modified to produce further snapshots.
+
+  ```java
+  ImmutableTaskGraph itg = tg.snapshot();
+  ```
+</ParamField>
+
+<ParamField path="freeDeviceMemory()" type="void">
+  Marks all device buffers owned by this graph as available for reuse by the TornadoVM buffer pool. This does **not** free the underlying device allocation immediately; the runtime reclaims the memory when needed.
+</ParamField>
+
+---
+
+## Complete Fluent Example
+
+The following example shows the full lifecycle of a `TaskGraph`: declare inputs, add a task, declare outputs, snapshot, and execute.
+
+<CodeGroup>
+
+```java Vector Addition
+import uk.ac.manchester.tornado.api.*;
+import uk.ac.manchester.tornado.api.enums.DataTransferMode;
+import uk.ac.manchester.tornado.api.annotations.Parallel;
+
+public class VectorAdd {
+
+    public static void add(float[] a, float[] b, float[] c) {
+        for (@Parallel int i = 0; i < a.length; i++) {
+            c[i] = a[i] + b[i];
+        }
+    }
+
+    public static void main(String[] args) {
+        int size = 1024;
+        float[] a = new float[size], b = new float[size], c = new float[size];
+        // ... fill a and b ...
+
+        TaskGraph tg = new TaskGraph("vectorOps")
+            .transferToDevice(DataTransferMode.EVERY_EXECUTION, a, b)
+            .task("t0", VectorAdd::add, a, b, c)
+            .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+
+        ImmutableTaskGraph itg = tg.snapshot();
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(itg)) {
+            plan.execute();
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+}
+```
+
+```java Multi-Task Graph
+TaskGraph tg = new TaskGraph("pipeline")
+    .transferToDevice(DataTransferMode.FIRST_EXECUTION, weights)
+    .transferToDevice(DataTransferMode.EVERY_EXECUTION, input)
+    .task("normalize", Kernels::normalize, input, normalized)
+    .task("matmul",    Kernels::matmul,    normalized, weights, output)
+    .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+
+ImmutableTaskGraph itg = tg.snapshot();
+```
+
+</CodeGroup>
+
+<CardGroup cols={2}>
+  <Card title="Execution Plan" icon="play" href="/api/execution-plan">
+    Learn how to wrap `ImmutableTaskGraph` in a `TornadoExecutionPlan` and control execution policy.
+  </Card>
+  <Card title="Annotations" icon="at" href="/api/annotations">
+    Use `@Parallel` and `@Reduce` to mark loops and accumulators for automatic GPU parallelisation.
+  </Card>
+</CardGroup>

@@ -1,0 +1,260 @@
+---
+title: "Contributing to TornadoVM: Guidelines and Workflow"
+sidebarTitle: "Guidelines"
+description: "Everything you need to fork, branch, format code, and open a pull request against TornadoVM's develop branch as a first-time or returning contributor."
+---
+
+TornadoVM is a 10+ year open-source project maintained by a small but dedicated research team at The University of Manchester. Contributions are warmly welcomed — whether you're fixing a bug, improving documentation, adding a new use-case, or extending the runtime itself. This page walks you through every step of the process, from forking the repository to getting your pull request reviewed and merged.
+
+## Contribution Workflow
+
+Every change to TornadoVM flows through a pull request (PR) targeting the `develop` branch. The `main` branch always reflects the latest stable release, so **never open a PR directly against `main`**.
+
+<Steps>
+  <Step title="Fork and Clone">
+    Fork the [TornadoVM repository](https://github.com/beehive-lab/TornadoVM) on GitHub, then clone your fork locally:
+
+    ```bash
+    git clone https://github.com/<your-username>/TornadoVM.git
+    cd TornadoVM
+    ```
+  </Step>
+
+  <Step title="Create a Branch from develop">
+    Always branch from `develop` — not `main` — to include the latest in-flight changes:
+
+    ```bash
+    git checkout develop
+    git pull upstream develop          # keep your local develop up to date
+    git checkout -b fix/my-branch-name
+    ```
+
+    Use descriptive prefixes such as `fix/`, `feat/`, or `docs/` to signal the intent of your branch.
+  </Step>
+
+  <Step title="Commit Your Changes">
+    Stage and commit with a clear, descriptive message:
+
+    ```bash
+    git add <yourFiles>
+    git commit -m "feat: add cuSPARSE SpMM batched variant"
+    ```
+
+    Keep commits focused. A single logical change per commit makes review and potential bisecting far easier.
+  </Step>
+
+  <Step title="Push and Open the Pull Request">
+    Push to your fork and open a PR against the `develop` branch of the upstream repository:
+
+    ```bash
+    git push -u origin fix/my-branch-name
+    ```
+
+    On GitHub, navigate to the upstream repo and choose **New pull request → develop**.
+  </Step>
+</Steps>
+
+<Note>
+  Before opening your PR, make sure your branch is merged with the latest `develop` changes (`git rebase upstream/develop` or `git merge upstream/develop`) and that your code passes all formatter checks.
+</Note>
+
+---
+
+## Review Process
+
+The TornadoVM team performs thorough reviews that cover correctness, performance, portability across backends (OpenCL, PTX, CUDA, Metal), and long-term maintainability. Plan for a few rounds of feedback — this is normal and helps maintain the project's high standards.
+
+<CardGroup cols={2}>
+  <Card title="CI Checks" icon="circle-check">
+    Every PR triggers automated GitHub Actions: a **code formatter check** verifies style compliance, a **documentation render** validates MDX/RST pages, and a **CLA check** confirms you have signed the Contributor License Agreement.
+  </Card>
+  <Card title="Two-Reviewer Minimum" icon="users">
+    At least **two researchers or engineers** from the TornadoVM team must approve your PR before it can be merged. Expect questions, inline comments, and possible change requests.
+  </Card>
+  <Card title="Internal Test Suite" icon="flask">
+    The team runs your PR against a full regression suite on real GPU hardware — NVIDIA (CUDA/PTX), Intel, and AMD via OpenCL — on multiple driver versions and operating systems. This takes time for a small team.
+  </Card>
+  <Card title="Patience Appreciated" icon="clock">
+    Because the team is small and the test matrix is large, review timelines vary. Complex PRs touching the JIT compiler or a backend may take longer. You can always ping the thread politely.
+  </Card>
+</CardGroup>
+
+---
+
+## Signing the CLA
+
+When you open your first PR, the CLA-assistant bot will comment with a link to the TornadoVM Contributor License Agreement at [cla-assistant.io/beehive-lab/TornadoVM](https://cla-assistant.io/beehive-lab/TornadoVM). You must sign it using the **same email address** you use for your Git commits, otherwise the CI check will block merging.
+
+<Tip>
+  Check that your commit email matches your GitHub-registered email with `git config user.email`. You can set it per-repo with `git config user.email "you@example.com"` if needed.
+</Tip>
+
+The CLA is a one-time action — once signed it applies to all future contributions.
+
+---
+
+## Coding Conventions
+
+TornadoVM enforces a uniform code style via the Eclipse auto-formatter. Your PR's CI run will fail if the formatter detects violations, so apply it locally before pushing.
+
+<Tabs>
+  <Tab title="Eclipse / NetBeans">
+    Run the provided setup script, which installs the Eclipse formatter configuration into your workspace automatically:
+
+    ```bash
+    mvn eclipse:eclipse
+    python3 scripts/eclipseSetup.py
+    ```
+
+    NetBeans users should additionally install the **Eclipse Formatter Plugin** for NetBeans so the same XML config is respected inside the IDE.
+  </Tab>
+
+  <Tab title="IntelliJ IDEA">
+    IntelliJ requires two plugins and a few settings changes to match the project style exactly.
+
+    **1. Install the Eclipse Code Formatter plugin**
+
+    Go to *File → Settings → Plugins*, search for **Eclipse Code Formatter**, and install it. After restarting, navigate to *File → Settings → Adapter for Eclipse Code Formatter*, enable "Use the Eclipse code formatter", and load the config file:
+
+    ```
+    scripts/templates/eclipse-settings/Tornadovm_eclipse_formatter.xml
+    ```
+
+    **2. Import the IntelliJ code style scheme** *(optional, for schema-level settings)*
+
+    Go to *Settings → Editor → Code Style*, click the cog → *Import Schema*, and import:
+
+    ```
+    scripts/templates/intellij-settings/Tornadovm_intellij_formatter.xml
+    ```
+
+    **3. Configure import style**
+
+    | Setting path | Value |
+    |---|---|
+    | *Settings → Editor → Code Style → Java* | Enable **Use single class import** |
+    | *Settings → Editor → General → Code Editing → Formatting → Imports optimization* | Enabled |
+
+    **4. Enable Save Actions**
+
+    Install the **Save Actions** plugin, then under *Settings → Other Settings → Save Actions* enable:
+    - Activate save actions on save
+    - Activate save actions in shortcut
+    - **Optimize Imports**
+    - **Reformat File**
+  </Tab>
+
+  <Tab title="Pre-commit Hook">
+    For a fully automated safety net, install the pre-commit hook so every commit is checked automatically:
+
+    ```bash
+    pip install pre-commit
+    pre-commit install
+    ```
+
+    To validate formatting on demand without committing:
+
+    ```bash
+    make checkstyle
+    ```
+
+    Fix any errors reported before pushing your branch.
+  </Tab>
+</Tabs>
+
+---
+
+## Setting Up IntelliJ Run Configurations
+
+After building TornadoVM, you can auto-generate IntelliJ run configurations for build targets and test suites, making it easy to run and debug directly from the IDE.
+
+<Steps>
+  <Step title="Build TornadoVM">
+    ```bash
+    make
+    ```
+  </Step>
+  <Step title="Load Environment Variables">
+    ```bash
+    source setvars.sh
+    ```
+  </Step>
+  <Step title="Generate IntelliJ Project Files">
+    ```bash
+    make intellijinit
+    ```
+
+    This writes run configurations into the `.build/` directory. IntelliJ detects them automatically; browse them via *Run → Edit Configurations*.
+  </Step>
+</Steps>
+
+---
+
+## Running Tests
+
+TornadoVM's test suite covers all backends, data types, and API surfaces. Always run at least the fast tests locally before opening a PR.
+
+<CodeGroup>
+  ```bash Full Test Suite
+  # Verbose output with assertions enabled
+  tornado-test --ea --verbose
+
+  # Or via the Makefile target
+  make tests
+  ```
+
+  ```bash Fast Tests (recommended pre-PR)
+  # Runs a curated subset of high-signal tests quickly
+  make fast-tests
+  ```
+
+  ```bash Single Test Class
+  # Run one specific test class (e.g., CUTLASS unit tests)
+  tornado-test -V uk.ac.manchester.tornado.unittests.cutlass.TestCutlass
+  ```
+</CodeGroup>
+
+<Warning>
+  If you have both the OpenCL and CUDA backends installed, unit tests may silently run on the OpenCL device and report false positives for CUDA-specific features. Build with a single backend (`make BACKEND=cuda`) when testing CUDA-specific functionality.
+</Warning>
+
+---
+
+## Finding Work to Do
+
+<CardGroup cols={2}>
+  <Card title="Good First Issues" icon="star" href="https://github.com/beehive-lab/TornadoVM/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22">
+    Browse GitHub issues labelled **good first issue** for well-scoped, beginner-friendly tasks with clear acceptance criteria.
+  </Card>
+  <Card title="Ideas & Proposals" icon="lightbulb" href="https://github.com/beehive-lab/TornadoVM/discussions/categories/ideas-proposals">
+    Have a bigger idea? Open a proposal in GitHub Discussions or share a Google Doc. The team reviews proposals before large implementation efforts begin.
+  </Card>
+  <Card title="Documentation" icon="book-open">
+    Improve install guides, add tested-platform matrices, write tutorials for new use-cases (e.g., NBody visualisation, blockchain, image filters).
+  </Card>
+  <Card title="Benchmarks & Tooling" icon="chart-bar">
+    Implement a performance-plot suite for the benchmark runner — speedup charts vs. serial Java, plus breakdown bars for compilation, execution, and data transfer time.
+  </Card>
+</CardGroup>
+
+---
+
+## Community and Contact
+
+<Accordion title="GitHub Discussions">
+  The primary async community space is [GitHub Discussions](https://github.com/beehive-lab/TornadoVM/discussions). Use it to ask questions, share proposals, or report usage experiences. Please follow the [Code of Conduct](https://github.com/beehive-lab/TornadoVM/blob/master/CODE_OF_CONDUCT.md) in all community spaces — the project is committed to a harassment-free, inclusive environment for contributors of all backgrounds.
+</Accordion>
+
+<Accordion title="Slack Workspace">
+  TornadoVM maintains a Slack workspace for real-time discussion. Reach out to the maintainers via email (below) to request an invitation if you'd like to join.
+</Accordion>
+
+<Accordion title="Maintainer Contacts">
+  For proposals or technical discussions that don't fit a public issue, you can email the core team directly:
+
+  | Name | Role | Email |
+  |---|---|---|
+  | Christos Kotselidis | Lead Maintainer | `christos.kotselidis @ manchester.ac.uk` |
+  | Athanasios Stratikopoulos | Core Engineer | `athanasios.stratikopoulos @ manchester.ac.uk` |
+  | Michail Papadimitriou | Core Engineer | `michail.papadimitriou @ manchester.ac.uk` |
+</Accordion>

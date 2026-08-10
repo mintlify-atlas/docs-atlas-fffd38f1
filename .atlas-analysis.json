@@ -1,0 +1,131 @@
+{
+  "projectType": "framework",
+  "projectName": "TornadoVM",
+  "projectDescription": "TornadoVM is a GPU programming framework for Java that JIT-compiles Java bytecode to NVIDIA CUDA (PTX), OpenCL C, and Apple Metal at runtime, enabling Java developers to run code on GPUs, FPGAs, and multi-core CPUs without writing native code.",
+  "theme": "aspen",
+  "primaryColor": "#74658e",
+  "lightColor": "#b4aac2",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Programming Guide",
+            "pages": [
+              "programming/task-graph",
+              "programming/annotations",
+              "programming/kernel-api",
+              "programming/data-types",
+              "programming/multi-device"
+            ]
+          },
+          {
+            "group": "Backends",
+            "pages": [
+              "backends/overview",
+              "backends/cuda",
+              "backends/opencl",
+              "backends/metal"
+            ]
+          },
+          {
+            "group": "NVIDIA Integration",
+            "pages": [
+              "nvidia/hybrid-api",
+              "nvidia/cublas",
+              "nvidia/cufft",
+              "nvidia/cudnn",
+              "nvidia/cuda-graphs"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/ide-integration",
+              "guides/docker",
+              "guides/cloud",
+              "guides/benchmarking",
+              "guides/flags"
+            ]
+          },
+          {
+            "group": "Contributing",
+            "pages": [
+              "contributing/guidelines",
+              "contributing/extending"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Core API",
+            "pages": [
+              "api/task-graph",
+              "api/execution-plan",
+              "api/kernel-context",
+              "api/worker-grid",
+              "api/annotations"
+            ]
+          },
+          {
+            "group": "Data Types",
+            "pages": [
+              "api/primitive-arrays",
+              "api/vector-types"
+            ]
+          },
+          {
+            "group": "Library Tasks",
+            "pages": [
+              "api/library-tasks",
+              "api/tornado-device"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "JIT-compilation of Java bytecode to NVIDIA CUDA PTX, OpenCL C, and Apple Metal (MSL) at runtime",
+    "TaskGraph API for building GPU-accelerated pipelines from Java methods",
+    "@Parallel and @Reduce annotations for auto-parallelization of Java loops",
+    "KernelContext API for explicit GPU thread indexing (global/local IDs, local memory, barriers)",
+    "Native NVIDIA library integration via libraryTask(): cuBLAS, cuBLASLt, cuFFT, cuDNN, cuSPARSE, CUTLASS",
+    "Tensor Core MMA intrinsics (mma.sync FP16/INT8) accessible from pure Java",
+    "CUDA Graph capture and replay for zero-overhead repeated execution",
+    "Multi-device execution with dynamic task migration across GPUs, FPGAs, and multi-core CPUs",
+    "Off-heap data types (FloatArray, IntArray, HalfFloatArray, etc.) for direct device memory management",
+    "Works with standard JDK 21 and JDK 25 — no custom JVM required",
+    "SDKMAN! distribution and Maven Central artifacts (Apache 2.0 API license)"
+  ],
+  "publicApiSurface": [
+    "TaskGraph — builds a GPU execution pipeline with .task(), .libraryTask(), .transferToDevice(), .transferToHost()",
+    "TornadoExecutionPlan — executes an ImmutableTaskGraph snapshot; fluent .withDevice(), .withGridScheduler(), .withCUDAGraph(), .withProfiler()",
+    "ImmutableTaskGraph — immutable snapshot of a TaskGraph created via taskGraph.snapshot()",
+    "KernelContext — provides globalIdx/globalIdy/globalIdz, localIdx, localBarrier(), allocateIntLocalArray() inside GPU kernels",
+    "WorkerGrid1D / WorkerGrid2D / WorkerGrid3D — configure GPU grid dimensions",
+    "GridScheduler — maps task names to WorkerGrid configurations for TornadoExecutionPlan",
+    "@Parallel — annotation for loop iteration variables to be parallelized across GPU threads",
+    "@Reduce — annotation for reduction operations in parallel loops",
+    "DataTransferMode — enum: FIRST_EXECUTION, EVERY_EXECUTION, UNDER_DEMAND, USER_DEFINED",
+    "TornadoRuntimeProvider.getTornadoRuntime() — access runtime, enumerate backends and devices",
+    "FloatArray / IntArray / DoubleArray / LongArray / HalfFloatArray — off-heap array types",
+    "CuBlas.cublasSgemv/cublasSgemm/cublasGemmExFP16 — cuBLAS library task factories",
+    "CuFft.cufftForwardC2C/cufftForwardR2C — cuFFT library task factories",
+    "CuDnn.cudnnSoftmax/cudnnConv2d/sdpaForward — cuDNN library task factories",
+    "TornadoLibraryProvider SPI — interface for adding custom native library providers"
+  ]
+}

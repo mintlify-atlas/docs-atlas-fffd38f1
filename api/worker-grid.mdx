@@ -1,0 +1,321 @@
+---
+title: "WorkerGrid and GridScheduler: Thread Grid Configuration"
+sidebarTitle: "Worker Grid"
+description: "Reference for WorkerGrid1D, WorkerGrid2D, WorkerGrid3D, and GridScheduler — the APIs that control global and local thread dimensions in TornadoVM."
+---
+
+`WorkerGrid` objects define the thread launch configuration for tasks that use `KernelContext`. They specify how many global threads to launch in each dimension (equivalent to the total number of GPU threads) and how those threads are grouped into workgroups — called thread blocks in CUDA or work-groups in OpenCL. A `GridScheduler` then maps task names to their respective `WorkerGrid` instances and is attached to a `TornadoExecutionPlan` via `withGridScheduler()`. If no `GridScheduler` is provided, TornadoVM falls back to an automatic thread-count heuristic and the local work size is chosen by the driver.
+
+<Note>
+`WorkerGrid` objects are required when a task uses `KernelContext` to read thread indices. Without a `GridScheduler`, TornadoVM cannot determine the iteration space at compile time, which prevents correct code generation for explicit thread-ID kernels.
+</Note>
+
+---
+
+## WorkerGrid1D
+
+`WorkerGrid1D` describes a one-dimensional thread grid. It is the correct choice for element-wise array kernels where each thread handles a single scalar element along a single axis.
+
+<ParamField path="WorkerGrid1D(int x)" type="constructor">
+  Creates a 1D grid launching `x` global threads in the X dimension. The Y and Z global work sizes are implicitly set to 1.
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `x` | `int` | Total number of threads in the X dimension (global work size). |
+
+  ```java
+  WorkerGrid1D grid = new WorkerGrid1D(1024);
+  ```
+</ParamField>
+
+<ParamField path="setLocalWork(long x, long y, long z)" type="void">
+  Sets the workgroup (thread block) size. For a 1D grid, set `y = 1` and `z = 1`. The number of workgroups launched is `globalWork[i] / localWork[i]` for each dimension.
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `x` | `long` | Threads per workgroup in the X dimension. |
+  | `y` | `long` | Threads per workgroup in the Y dimension. Set to `1` for 1D grids. |
+  | `z` | `long` | Threads per workgroup in the Z dimension. Set to `1` for 1D grids. |
+
+  ```java
+  grid.setLocalWork(256, 1, 1); // 256 threads per block, 4 blocks total
+  ```
+</ParamField>
+
+<ParamField path="setGlobalWork(long x, long y, long z)" type="void">
+  Updates the global work size after construction. Useful when the problem size changes between executions without rebuilding the scheduler.
+
+  ```java
+  grid.setGlobalWork(2048, 1, 1); // resize to 2048 threads
+  ```
+</ParamField>
+
+<Tip>
+The global work size must be evenly divisible by the local work size. If your problem size is not a power of two, pad it to the next multiple of your chosen workgroup size and add a bounds check inside the kernel (`if (idx >= N) return;`).
+</Tip>
+
+---
+
+## WorkerGrid2D
+
+`WorkerGrid2D` describes a two-dimensional thread grid. Use it for matrix, image, or any 2D domain decomposition where each thread handles one `(row, col)` element.
+
+<ParamField path="WorkerGrid2D(int x, int y)" type="constructor">
+  Creates a 2D grid with `x` threads in the X dimension and `y` threads in the Y dimension. The Z global work size is implicitly 1.
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `x` | `int` | Total threads in the X dimension (e.g., number of columns). |
+  | `y` | `int` | Total threads in the Y dimension (e.g., number of rows). |
+
+  ```java
+  WorkerGrid2D grid = new WorkerGrid2D(1024, 1024); // 1M threads for a 1024×1024 matrix
+  ```
+</ParamField>
+
+<ParamField path="setLocalWork(long x, long y, long z)" type="void">
+  Sets the 2D workgroup dimensions. Typical values are `16×16` or `32×8` depending on the access pattern and the cache structure of the target GPU.
+
+  ```java
+  grid.setLocalWork(16, 16, 1); // 256 threads per block arranged as a 16×16 tile
+  ```
+</ParamField>
+
+<ParamField path="setGlobalWork(long x, long y, long z)" type="void">
+  Overrides the global work size for both dimensions.
+</ParamField>
+
+---
+
+## WorkerGrid3D
+
+`WorkerGrid3D` describes a three-dimensional thread grid. Use it for volumetric computations, 3D stencils, or any problem that maps naturally to a three-axis decomposition.
+
+<ParamField path="WorkerGrid3D(int x, int y, int z)" type="constructor">
+  Creates a 3D grid with independent work sizes along all three axes.
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `x` | `int` | Total threads in the X dimension. |
+  | `y` | `int` | Total threads in the Y dimension. |
+  | `z` | `int` | Total threads in the Z dimension. |
+
+  ```java
+  WorkerGrid3D grid = new WorkerGrid3D(64, 64, 64); // 3D volume, 262144 threads
+  ```
+</ParamField>
+
+<ParamField path="setLocalWork(long x, long y, long z)" type="void">
+  Sets the 3D workgroup dimensions. Ensure that `x * y * z` does not exceed the device's maximum threads-per-block limit (typically 1024).
+
+  ```java
+  grid.setLocalWork(8, 8, 4); // 256 threads per block in a 3D arrangement
+  ```
+</ParamField>
+
+<ParamField path="setGlobalWork(long x, long y, long z)" type="void">
+  Overrides all three global work sizes simultaneously.
+</ParamField>
+
+---
+
+## Common WorkerGrid Methods (all variants)
+
+All three `WorkerGrid` classes inherit from `AbstractWorkerGrid`, which provides the following shared accessors:
+
+<ResponseField name="getGlobalWork()" type="long[]">
+  Returns a 3-element array `[x, y, z]` of the current global work sizes.
+</ResponseField>
+
+<ResponseField name="getLocalWork()" type="long[]">
+  Returns a 3-element array `[x, y, z]` of the current local workgroup sizes, or `null` if `setLocalWork()` has not been called.
+</ResponseField>
+
+<ResponseField name="getNumberOfWorkgroups()" type="long[]">
+  Returns a 3-element array of the computed workgroup counts: `globalWork[i] / localWork[i]` for each dimension.
+</ResponseField>
+
+<ResponseField name="setLocalWorkToNull()" type="void">
+  Clears the local work size, reverting to driver-chosen workgroup dimensions.
+</ResponseField>
+
+---
+
+## GridScheduler
+
+`GridScheduler` maintains a map from fully-qualified task names (`"graphName.taskId"`) to `WorkerGrid` instances. It is passed to `TornadoExecutionPlan.withGridScheduler()` to activate explicit thread scheduling.
+
+<ParamField path="GridScheduler()" type="constructor">
+  Creates an empty grid scheduler. Use `addWorkerGrid()` to populate it.
+
+  ```java
+  GridScheduler sched = new GridScheduler();
+  sched.addWorkerGrid("myGraph.matmul", grid2D);
+  sched.addWorkerGrid("myGraph.bias",   grid1D);
+  ```
+</ParamField>
+
+<ParamField path="GridScheduler(String taskName, WorkerGrid workerGrid)" type="constructor">
+  Creates a grid scheduler pre-populated with a single task-to-grid mapping. This is the most common constructor for single-task workloads.
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `taskName` | `String` | Fully qualified name: `"graphName.taskId"`. |
+  | `workerGrid` | `WorkerGrid` | The `WorkerGrid1D`, `WorkerGrid2D`, or `WorkerGrid3D` to assign. |
+
+  ```java
+  GridScheduler sched = new GridScheduler("computeGraph.t0", new WorkerGrid1D(4096));
+  ```
+</ParamField>
+
+<ParamField path="addWorkerGrid(String taskName, WorkerGrid workerGrid)" type="void">
+  Registers an additional task-to-grid mapping after construction.
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `taskName` | `String` | Fully qualified task name. |
+  | `workerGrid` | `WorkerGrid` | Worker grid to assign to this task. |
+</ParamField>
+
+<ParamField path="get(String taskName)" type="WorkerGrid">
+  Retrieves the `WorkerGrid` registered for a given task name, or `null` if none is registered.
+</ParamField>
+
+<ParamField path="contains(String taskScheduleName, String taskName)" type="boolean">
+  Returns `true` if a grid is registered for the composite key `taskScheduleName + "." + taskName`.
+</ParamField>
+
+<ParamField path="keySet()" type="Set<String>">
+  Returns the set of all registered task names.
+</ParamField>
+
+---
+
+## WorkerGrid Dimension Summary
+
+<Expandable title="Quick-reference: WorkerGrid1D / 2D / 3D constructor signatures">
+
+| Class | Constructor | Implicit Z |
+|-------|-------------|-----------|
+| `WorkerGrid1D` | `WorkerGrid1D(int x)` | y=1, z=1 |
+| `WorkerGrid2D` | `WorkerGrid2D(int x, int y)` | z=1 |
+| `WorkerGrid3D` | `WorkerGrid3D(int x, int y, int z)` | — |
+
+All three classes inherit `setGlobalWork(long x, long y, long z)` and `setLocalWork(long x, long y, long z)` from `AbstractWorkerGrid`. The local work size is `null` by default (driver-chosen); call `setLocalWork()` whenever you need precise workgroup control.
+
+</Expandable>
+
+---
+
+## Global vs. Local Work Size Relationship
+
+The number of workgroups launched in each dimension is derived automatically:
+
+```
+numWorkgroups[i] = globalWork[i] / localWork[i]
+```
+
+This means **`globalWork[i]` must be a multiple of `localWork[i]`** in every dimension. If you do not call `setLocalWork()`, the GPU driver selects a default workgroup size (often 64 or 128 for 1D, 16×16 for 2D).
+
+| Scenario | globalWork | localWork | workgroups |
+|----------|-----------|-----------|-----------|
+| 1D, 4096 threads, 256 per block | `[4096, 1, 1]` | `[256, 1, 1]` | 16 |
+| 2D matrix 512×512, 16×16 tiles | `[512, 512, 1]` | `[16, 16, 1]` | 32×32 = 1024 |
+| 3D volume 64×64×64, 8×8×4 | `[64, 64, 64]` | `[8, 8, 4]` | 8×8×16 = 1024 |
+
+---
+
+## Complete 2D Matrix Multiply Example
+
+<Warning>
+The global work sizes in each dimension must be exactly divisible by the corresponding local work sizes. A mismatch (e.g., `globalWork=1000`, `localWork=256`) results in a runtime exception on most backends. Always round up your problem size and add a bounds-check in the kernel.
+</Warning>
+
+<CodeGroup>
+
+```java Tiled Matrix Multiply (WorkerGrid2D)
+import uk.ac.manchester.tornado.api.*;
+import uk.ac.manchester.tornado.api.enums.DataTransferMode;
+
+public class MatMul2D {
+
+    // Tiled matrix multiplication using KernelContext and local memory
+    public static void matmul(KernelContext ctx,
+                               float[] a, float[] b, float[] c, int N) {
+        int row = ctx.globalIdy;
+        int col = ctx.globalIdx;
+        int localRow = ctx.localIdy;
+        int localCol = ctx.localIdx;
+        int tileSize = ctx.localGroupSizeX;
+
+        float[] tileA = ctx.allocateFloatLocalArray(16 * 16);
+        float[] tileB = ctx.allocateFloatLocalArray(16 * 16);
+
+        float sum = 0.0f;
+        int numTiles = N / tileSize;
+
+        for (int t = 0; t < numTiles; t++) {
+            // Load tile of A and B into shared memory
+            tileA[localRow * tileSize + localCol] = a[row * N + (t * tileSize + localCol)];
+            tileB[localRow * tileSize + localCol] = b[(t * tileSize + localRow) * N + col];
+            ctx.localBarrier();
+
+            // Compute partial dot product for this tile
+            for (int k = 0; k < tileSize; k++) {
+                sum += tileA[localRow * tileSize + k] * tileB[k * tileSize + localCol];
+            }
+            ctx.localBarrier();
+        }
+
+        c[row * N + col] = sum;
+    }
+
+    public static void main(String[] args) throws Exception {
+        int N = 512;
+        float[] a = new float[N * N];
+        float[] b = new float[N * N];
+        float[] c = new float[N * N];
+        // ... initialise a and b ...
+
+        KernelContext ctx = new KernelContext();
+
+        // 2D grid: N×N global threads, 16×16 workgroup tiles
+        WorkerGrid2D grid = new WorkerGrid2D(N, N);
+        grid.setLocalWork(16, 16, 1);
+        GridScheduler sched = new GridScheduler("mm.matmul", grid);
+
+        TaskGraph tg = new TaskGraph("mm")
+            .transferToDevice(DataTransferMode.FIRST_EXECUTION, a, b)
+            .task("matmul", MatMul2D::matmul, ctx, a, b, c, N)
+            .transferToHost(DataTransferMode.EVERY_EXECUTION, c);
+
+        try (TornadoExecutionPlan plan = new TornadoExecutionPlan(tg.snapshot())) {
+            plan.withGridScheduler(sched).execute();
+        }
+    }
+}
+```
+
+```java 1D Element-Wise Kernel (WorkerGrid1D)
+// Simple 1D dispatch: one thread per array element
+public static void scale(KernelContext ctx, float[] data, float factor) {
+    int i = ctx.globalIdx;
+    if (i < data.length) data[i] *= factor;
+}
+
+// Setup
+WorkerGrid1D grid1D = new WorkerGrid1D(4096);
+grid1D.setLocalWork(256, 1, 1);
+GridScheduler sched1D = new GridScheduler("ops.scale", grid1D);
+```
+
+</CodeGroup>
+
+<CardGroup cols={2}>
+  <Card title="Kernel Context" icon="microchip" href="/api/kernel-context">
+    Read thread IDs, allocate local memory, and issue barriers inside your kernel.
+  </Card>
+  <Card title="Execution Plan" icon="play" href="/api/execution-plan">
+    Attach the GridScheduler to the execution plan with `withGridScheduler()`.
+  </Card>
+</CardGroup>

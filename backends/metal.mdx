@@ -1,0 +1,192 @@
+---
+title: "TornadoVM Metal Backend: Apple Silicon GPU Acceleration"
+sidebarTitle: "Metal Backend"
+description: "Run TornadoVM on Apple Silicon (M1–M4) GPUs using the native Metal backend with MSL code generation and SIMDGROUP matrix multiply-accumulate."
+---
+
+The TornadoVM Metal backend brings native Apple Silicon GPU acceleration to Java by generating **Metal Shading Language (MSL)** source from your `TaskGraph` kernels and compiling it through Apple's Metal framework into an `MTLLibrary` pipeline at runtime. Introduced in TornadoVM 5.2.0, it targets the unified-memory GPU cores in M1, M2, M3, and M4 chips — the same hardware used by tools like Core ML and Accelerate — without any Objective-C or Swift. The identical Java kernel code that runs on NVIDIA or AMD hardware via the CUDA or OpenCL backends executes unchanged on Apple Silicon through Metal, while Metal-specific additions such as `simdgroup_multiply_accumulate` matrix operations are available to kernels that want them.
+
+## Prerequisites
+
+<CardGroup cols={2}>
+  <Card title="Apple Silicon Mac" icon="apple">
+    macOS 12 (Monterey) or later running on an M1, M2, M3, or M4 chip. Intel Macs are not supported by the Metal backend.
+  </Card>
+  <Card title="Xcode / Metal Framework" icon="hammer">
+    The Metal framework ships with macOS. Install Xcode Command Line Tools to get the Metal compiler toolchain: `xcode-select --install`.
+  </Card>
+  <Card title="JDK 21 or JDK 25" icon="java">
+    `JAVA_HOME` must point to a JDK 21 or JDK 25 build compiled for `aarch64`. GraalVM for JDK 21 on ARM64 is recommended.
+  </Card>
+  <Card title="macOS Deployment Target" icon="gear">
+    Set `MACOSX_DEPLOYMENT_TARGET` at build time to control the minimum macOS version the resulting SDK can run on (e.g., `11.0` for maximum compatibility).
+  </Card>
+</CardGroup>
+
+<Note>
+  Native libraries compiled on a newer macOS version may not run on older releases. Set `MACOSX_DEPLOYMENT_TARGET=11.0` before building if you need the SDK to run on macOS 11 Big Sur or later.
+</Note>
+
+## Installation
+
+<Tabs>
+  <Tab title="SDKMAN!">
+    The prebuilt Metal SDK requires only an Apple Silicon Mac with the Metal framework present (ships with macOS):
+
+    ```bash
+    sdk install tornadovm 5.2.0-metal
+    ```
+
+    Activate and verify:
+
+    ```bash
+    sdk use tornadovm 5.2.0-metal
+    tornado --devices
+    ```
+  </Tab>
+  <Tab title="Installer Script">
+    ```bash
+    ./bin/tornadovm-installer --jdk jdk21 --backend metal
+    ```
+
+    To install Metal alongside OpenCL on the same machine:
+
+    ```bash
+    ./bin/tornadovm-installer --jdk jdk21 --backend metal,opencl
+    ```
+  </Tab>
+  <Tab title="Make">
+    The dedicated `make metal` target builds both the Metal and OpenCL backends:
+
+    ```bash
+    make metal
+    ```
+
+    This calls `bin/compile --jdk jdk21 --backend metal,opencl` internally. For Metal only:
+
+    ```bash
+    make BACKEND=metal
+    ```
+  </Tab>
+</Tabs>
+
+## Verifying the Metal Backend
+
+Run `tornado --devices` after installation to confirm the Metal GPU is visible:
+
+```bash
+tornado --devices
+```
+
+Expected output on an M2 MacBook Pro:
+
+```
+Number of Tornado drivers: 1
+Driver: Metal
+  0: Metal -- Apple M2 Pro (available)
+       Global Memory Size: 16384 MB
+       Local Memory Size: 32 KB
+       Max Work-Group Size: 1024
+       Max Compute Units: 19
+```
+
+To print the generated MSL source for any kernel:
+
+```bash
+tornado --printKernel \
+  -m tornado.examples/uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
+```
+
+## JIT Compilation Pipeline
+
+<Steps>
+  <Step title="Java Bytecode → Graal IR">
+    The task method is parsed by GraalVM's bytecode parser via `MetalHotSpotBackendFactory`. `@Parallel` loop annotations and `KernelContext` accesses are lifted to Metal-specific parallel IR nodes, and SIMDGROUP intrinsic calls are recognised as `MetalSimdgroupMatrix*` graph nodes.
+  </Step>
+  <Step title="Graal IR → Metal Shading Language (MSL)">
+    `MetalBackend` and `MetalAssembler` serialise the LIR to MSL source. Thread-indexing maps `ctx.globalIdx` to `thread_position_in_grid.x`, local memory to `threadgroup` storage, and barriers to `threadgroup_barrier(mem_flags::mem_threadgroup)`. SIMDGROUP matrix nodes emit `simdgroup_load`, `simdgroup_multiply_accumulate`, and `simdgroup_store` intrinsics.
+  </Step>
+  <Step title="MSL → MTLLibrary via Metal Compiler">
+    The MSL source string is compiled through the Metal framework's runtime compiler (`MTLDevice.makeLibrary`) into an `MTLLibrary` and then an `MTLComputePipelineState`. This compilation step is performed at runtime against the active GPU.
+  </Step>
+  <Step title="Pipeline Cached & Dispatched">
+    `MetalCodeCache` caches the compiled `MTLComputePipelineState`. On subsequent executions the cache is checked first; recompilation is skipped unless the kernel changes.
+  </Step>
+</Steps>
+
+## SIMDGROUP Matrix Multiply-Accumulate
+
+Apple Metal exposes hardware-accelerated matrix multiply-accumulate through `simdgroup_multiply_accumulate`. TornadoVM's Metal backend maps this to `KernelContext.simdgroupMatrixMultiplyAccumulate`, generating `MetalSimdgroupMatrixMmaNode` IR nodes that lower to native MSL intrinsics:
+
+```java
+void matmulKernel(KernelContext ctx,
+                  HalfFloatArray a, HalfFloatArray b, FloatArray c,
+                  int m, int n, int k) {
+    // Load 8x8 fragments from shared (threadgroup) memory
+    int fragA = ctx.simdgroupMatrixLoad(a, ctx.localIdx, k);
+    int fragB = ctx.simdgroupMatrixLoad(b, ctx.localIdx, n);
+    // Multiply-accumulate: fragC = fragA * fragB + fragC
+    // Lowers to simdgroup_multiply_accumulate in MSL
+    int fragC = ctx.simdgroupMatrixMultiplyAccumulate(fragA, fragB, 0);
+    // Store the result fragment back
+    ctx.simdgroupMatrixStore(c, fragC, ctx.localIdx, n);
+}
+```
+
+<Note>
+  SIMDGROUP matrix operations (`simdgroup_multiply_accumulate`) require Apple Silicon hardware and macOS 13 or later. The operation computes `a * b + c` for three 8×8 fragments, producing a new fragment. An ordering `threadgroup_barrier` is inserted automatically by the compiler to keep fragment load, MMA, and store in the correct sequence.
+</Note>
+
+## macOS Deployment Target and SDK Compatibility
+
+SDKs built on a newer macOS version may not load on older releases because the Metal JNI library (`libTornadoMetal.dylib`) is linked against the system's `libstdc++` and Metal framework version at build time.
+
+```bash
+# Build for maximum compatibility (supports macOS 11+)
+export MACOSX_DEPLOYMENT_TARGET=11.0
+make clean && make BACKEND=metal
+```
+
+| Built On | `MACOSX_DEPLOYMENT_TARGET` | Runs On |
+|---|---|---|
+| macOS 14 (Sonoma) | Not set | macOS 14+ only |
+| macOS 14 (Sonoma) | `13.0` | macOS 13+ |
+| macOS 14 (Sonoma) | `11.0` | macOS 11+ (all Apple Silicon) |
+
+## Limitations Compared to the CUDA Backend
+
+The Metal backend provides full JIT kernel compilation and SIMDGROUP matrix operations. The following CUDA-backend-only features are **not available** on Metal:
+
+| Feature | CUDA | Metal |
+|---|:---:|:---:|
+| JIT kernel compilation | ✅ | ✅ |
+| `KernelContext` (thread IDs, local mem, barriers) | ✅ | ✅ |
+| SIMDGROUP matrix multiply-accumulate | ❌ | ✅ |
+| cuBLAS / cuBLASLt library tasks | ✅ | ❌ |
+| cuFFT library tasks | ✅ | ❌ |
+| cuDNN library tasks | ✅ | ❌ |
+| cuSPARSE / CUTLASS library tasks | ✅ | ❌ |
+| Tensor Core `mma.sync` intrinsics | ✅ | ❌ |
+| CUDA Graphs (`withCUDAGraph()`) | ✅ | ❌ |
+
+<Tip>
+  For deep-learning workloads on Apple Silicon that need library-level acceleration, consider combining TornadoVM's custom kernel execution (via the Metal backend) with Apple's Accelerate framework for BLAS operations outside the TornadoVM `TaskGraph`.
+</Tip>
+
+## Running Examples
+
+```bash
+# List all Metal devices
+tornado --devices
+
+# Run matrix-vector multiply on the Metal backend
+tornado \
+  -m tornado.examples/uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
+
+# Print the generated MSL kernel source
+tornado --printKernel \
+  -m tornado.examples/uk.ac.manchester.tornado.examples.compute.MatrixVectorRowMajor
+
+# Run the full unit test suite
+tornado-test --ea --verbose
+```

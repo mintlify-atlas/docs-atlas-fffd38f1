@@ -1,72 +1,113 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
-  "name": "Mintlify Starter Kit",
+  "name": "TornadoVM",
+  "theme": "aspen",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#74658e",
+    "light": "#b4aac2"
   },
-  "favicon": "/favicon.svg",
-  "navigation": {
-    "pages": [
-      {
-        "group": "Getting Started",
-        "pages": [
-          "index",
-          "quickstart"
-        ]
-      }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
-  "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
-  },
+  "favicon": "https://media.brand.dev/61fd5264-6f2c-4b71-9c2b-0afa6e6e984c.svg",
   "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
     "primary": {
-      "type": "button",
-      "label": "Dashboard",
-      "href": "https://app.mintlify.com"
+      "type": "github",
+      "href": "https://github.com/Deepak-Sangle/TornadoVM"
     }
-  },
-  "contextual": {
-    "options": [
-      "copy",
-      "view",
-      "chatgpt",
-      "claude",
-      "perplexity",
-      "mcp",
-      "cursor",
-      "vscode"
-    ]
   },
   "footer": {
     "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
+      "github": "https://github.com/Deepak-Sangle/TornadoVM"
     }
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Programming Guide",
+            "pages": [
+              "programming/task-graph",
+              "programming/annotations",
+              "programming/kernel-api",
+              "programming/data-types",
+              "programming/multi-device"
+            ]
+          },
+          {
+            "group": "Backends",
+            "pages": [
+              "backends/overview",
+              "backends/cuda",
+              "backends/opencl",
+              "backends/metal"
+            ]
+          },
+          {
+            "group": "NVIDIA Integration",
+            "pages": [
+              "nvidia/hybrid-api",
+              "nvidia/cublas",
+              "nvidia/cufft",
+              "nvidia/cudnn",
+              "nvidia/cuda-graphs"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/ide-integration",
+              "guides/docker",
+              "guides/cloud",
+              "guides/benchmarking",
+              "guides/flags"
+            ]
+          },
+          {
+            "group": "Contributing",
+            "pages": [
+              "contributing/guidelines",
+              "contributing/extending"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Core API",
+            "pages": [
+              "api/task-graph",
+              "api/execution-plan",
+              "api/kernel-context",
+              "api/worker-grid",
+              "api/annotations"
+            ]
+          },
+          {
+            "group": "Data Types",
+            "pages": [
+              "api/primitive-arrays",
+              "api/vector-types"
+            ]
+          },
+          {
+            "group": "Library Tasks",
+            "pages": [
+              "api/library-tasks",
+              "api/tornado-device"
+            ]
+          }
+        ]
+      }
+    ]
   }
 }

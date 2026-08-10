@@ -1,0 +1,365 @@
+---
+title: "TornadoDevice Interface and GPU Device Management API"
+sidebarTitle: "Tornado Device"
+description: "Enumerate GPUs with TornadoDevice and TornadoRuntime—query backend types, inspect device memory, and pin execution plans to a chosen accelerator."
+---
+
+TornadoVM abstracts every compute accelerator—NVIDIA GPUs, AMD GPUs, Intel iGPUs, FPGA devices, and the JVM itself—behind a single `TornadoDevice` interface. At startup the runtime discovers all available backends and enumerates their devices into an ordered list, sorted by compute capability and available memory. You interact with devices through a three-layer hierarchy: the `TornadoRuntimeProvider` singleton exposes the top-level `TornadoRuntime`; each `TornadoRuntime` holds one or more `TornadoBackend` objects (one per compiled backend); and each `TornadoBackend` exposes one or more `TornadoDevice` objects. Most applications need only the default device, but scientific workloads running on nodes with multiple GPUs will use the enumeration API to select a specific card by index, backend type, or memory capacity.
+
+---
+
+## `TornadoRuntimeProvider` — the entry point
+
+**Package:** `uk.ac.manchester.tornado.api.runtime`
+
+`TornadoRuntimeProvider` is a static utility class. It is initialized on first access via a `ServiceLoader` that loads the concrete runtime implementation.
+
+<ResponseField name="TornadoRuntimeProvider.getTornadoRuntime()" type="static TornadoRuntime">
+  Returns the singleton `TornadoRuntime`. This is the primary entry point for all device enumeration and selection.
+</ResponseField>
+
+<ResponseField name="TornadoRuntimeProvider.isProfilerEnabled()" type="static boolean">
+  Returns `true` when TornadoVM profiling is active (`-Dtornado.profiler=true`).
+</ResponseField>
+
+<ResponseField name="TornadoRuntimeProvider.isPowerMonitoringEnabled()" type="static boolean">
+  Returns `true` when NVIDIA NVML power monitoring is enabled.
+</ResponseField>
+
+<ResponseField name="TornadoRuntimeProvider.setProperty(String key, String value)" type="static void">
+  Sets a TornadoVM runtime property programmatically (equivalent to a `-D` JVM flag).
+</ResponseField>
+
+---
+
+## `TornadoRuntime` interface
+
+**Package:** `uk.ac.manchester.tornado.api`
+
+<ResponseField name="getNumBackends()" type="int">
+  Returns the number of installed and available backends (e.g. 2 if both OpenCL and CUDA are compiled in and find hardware).
+</ResponseField>
+
+<ResponseField name="getBackend(int index)" type="TornadoBackend">
+  Returns the backend at the given index. Indices are stable within a process and match the order in which backends were loaded.
+</ResponseField>
+
+<ResponseField name="getBackend(Class&lt;D&gt; type)" type="<D extends TornadoBackend> D">
+  Returns the backend of the given class type; useful for retrieving a CUDA-specific backend instance without knowing its index.
+</ResponseField>
+
+<ResponseField name="getBackendType(int index)" type="TornadoVMBackendType">
+  Returns the `TornadoVMBackendType` enum value for the backend at `index`, without retrieving the full backend object.
+</ResponseField>
+
+<ResponseField name="getBackendIndex(Class&lt;D&gt; driverClass)" type="int">
+  Returns the integer index of the backend whose class matches the argument, or −1 if not found.
+</ResponseField>
+
+<ResponseField name="getDefaultDevice()" type="TornadoDevice">
+  Returns the highest-priority device across all backends. Priority is based on compute capability and memory; on a system with one CUDA GPU and one integrated OpenCL GPU, this will return the CUDA device.
+</ResponseField>
+
+<ResponseField name="setDefaultBackend(int index)" type="void">
+  Changes which backend index is considered primary, affecting `getDefaultDevice()`.
+</ResponseField>
+
+<ResponseField name="isProfilerEnabled()" type="boolean">
+  Returns `true` when the TornadoVM profiler is active.
+</ResponseField>
+
+---
+
+## `TornadoBackend` interface
+
+**Package:** `uk.ac.manchester.tornado.api`
+
+One `TornadoBackend` instance exists per loaded backend (OpenCL, CUDA, SPIR-V, Metal, Java). It enumerates the devices available through that backend.
+
+<ResponseField name="getNumDevices()" type="int">
+  Total number of accelerator devices visible to this backend (e.g. 2 for a dual-GPU node using the CUDA backend).
+</ResponseField>
+
+<ResponseField name="getDevice(int index)" type="TornadoDevice">
+  Returns the `TornadoDevice` at the given index within this backend.
+</ResponseField>
+
+<ResponseField name="getAllDevices()" type="List&lt;TornadoDevice&gt;">
+  Returns an unmodifiable list of all devices in this backend.
+</ResponseField>
+
+<ResponseField name="getDefaultDevice()" type="TornadoDevice">
+  Returns the first (highest-priority) device within this backend.
+</ResponseField>
+
+<ResponseField name="setDefaultDevice(int index)" type="void">
+  Promotes the device at `index` to the head of this backend's internal device list, making it the default for this backend.
+</ResponseField>
+
+<ResponseField name="getName()" type="String">
+  Returns a human-readable backend name (e.g. `"OpenCL"`, `"PTX"`).
+</ResponseField>
+
+<ResponseField name="getBackendType()" type="TornadoVMBackendType">
+  Returns the `TornadoVMBackendType` enum value for this backend.
+</ResponseField>
+
+<ResponseField name="getNumPlatforms()" type="int">
+  Returns the number of underlying platform instances (relevant for OpenCL, which may expose multiple platform drivers).
+</ResponseField>
+
+<ResponseField name="getTypeDefaultDevice()" type="TornadoDeviceType">
+  Returns the hardware category (`CPU`, `GPU`, `ACCELERATOR`, `CUSTOM`) of the default device in this backend.
+</ResponseField>
+
+---
+
+## `TornadoDevice` interface
+
+**Package:** `uk.ac.manchester.tornado.api.common`
+
+`TornadoDevice` is the principal handle for a single compute accelerator. Pass it to `TornadoExecutionPlan.withDevice(TornadoDevice)` to pin execution to a specific card.
+
+### Identification
+
+<ResponseField name="getDeviceName()" type="String">
+  Human-readable device name as reported by the driver (e.g. `"NVIDIA GeForce RTX 4090"`, `"AMD Radeon RX 7900 XTX"`).
+</ResponseField>
+
+<ResponseField name="getDescription()" type="String">
+  Extended device description including driver and platform information.
+</ResponseField>
+
+<ResponseField name="getPlatformName()" type="String">
+  Name of the underlying platform (e.g. the OpenCL platform or the CUDA toolkit version string).
+</ResponseField>
+
+<ResponseField name="getTornadoVMBackend()" type="TornadoVMBackendType">
+  Returns the `TornadoVMBackendType` enum value for this device. Use this to branch on CUDA vs OpenCL at runtime.
+</ResponseField>
+
+<ResponseField name="getDeviceType()" type="TornadoDeviceType">
+  Returns the hardware category: `GPU`, `CPU`, `ACCELERATOR`, `CUSTOM`, etc.
+</ResponseField>
+
+<ResponseField name="getBackendIndex()" type="int">
+  Returns the index of the backend that owns this device (matches `TornadoRuntime.getBackend(int)`).
+</ResponseField>
+
+### Memory
+
+<ResponseField name="getMaxAllocMemory()" type="long">
+  Maximum number of bytes that can be allocated in a single buffer on this device.
+</ResponseField>
+
+<ResponseField name="getMaxGlobalMemory()" type="long">
+  Total global (device) memory in bytes.
+</ResponseField>
+
+<ResponseField name="getDeviceLocalMemorySize()" type="long">
+  Size of local (shared) memory per compute unit in bytes.
+</ResponseField>
+
+### Compute
+
+<ResponseField name="getDeviceMaxWorkgroupDimensions()" type="long[]">
+  Maximum work-group (thread block) dimensions as a `long[3]` array: `[maxX, maxY, maxZ]`.
+</ResponseField>
+
+<ResponseField name="getDeviceOpenCLCVersion()" type="String">
+  The OpenCL C language version supported by the device. Returns a backend-specific string for non-OpenCL devices.
+</ResponseField>
+
+<ResponseField name="getAvailableProcessors()" type="default int">
+  Returns the number of processors available to the JVM. For physical GPU devices this delegates to `Runtime.getRuntime().availableProcessors()`; virtual devices override it to return the value from the descriptor file.
+</ResponseField>
+
+### Platform flags
+
+<ResponseField name="isPlatformFPGA()" type="boolean">
+  Returns `true` when the device is an FPGA or FPGA emulator. Use this to avoid NVIDIA/AMD-specific library tasks or SIMD vector types that FPGAs do not support.
+</ResponseField>
+
+---
+
+## `TornadoVMBackendType` enum
+
+**Package:** `uk.ac.manchester.tornado.api.enums`
+
+| Value | Description |
+|---|---|
+| `OPENCL` | OpenCL C backend — supports AMD, Intel, NVIDIA, and CPU OpenCL platforms. |
+| `CUDA` | NVIDIA PTX / CUDA backend — required for library tasks (cuBLAS, cuDNN, etc.). |
+| `METAL` | Apple Metal backend — macOS/iOS GPU acceleration via MSL. |
+| `JAVA` | JVM fallback — runs code on the CPU without any GPU dispatch. |
+| `VIRTUAL` | Virtual device — reads configuration from a descriptor file; used in testing and CI. |
+
+---
+
+## Enumerating all devices
+
+The following example walks every backend and every device, printing their names, types, and memory budgets.
+
+```java
+import uk.ac.manchester.tornado.api.TornadoBackend;
+import uk.ac.manchester.tornado.api.TornadoRuntime;
+import uk.ac.manchester.tornado.api.common.TornadoDevice;
+import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
+import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
+
+public class DeviceEnumeration {
+
+    public static void main(String[] args) {
+        TornadoRuntime runtime = TornadoRuntimeProvider.getTornadoRuntime();
+
+        System.out.printf("TornadoVM found %d backend(s)%n", runtime.getNumBackends());
+
+        for (int b = 0; b < runtime.getNumBackends(); b++) {
+            TornadoBackend backend = runtime.getBackend(b);
+            TornadoVMBackendType backendType = runtime.getBackendType(b);
+
+            System.out.printf("%n  Backend [%d]: %s (%s), %d device(s)%n",
+                b, backend.getName(), backendType, backend.getNumDevices());
+
+            for (int d = 0; d < backend.getNumDevices(); d++) {
+                TornadoDevice device = backend.getDevice(d);
+                System.out.printf("    Device [%d:%d] %s%n", b, d, device.getDeviceName());
+                System.out.printf("      Type:        %s%n", device.getDeviceType());
+                System.out.printf("      Backend:     %s%n", device.getTornadoVMBackend());
+                System.out.printf("      Global mem:  %,d MB%n",
+                    device.getMaxGlobalMemory() / (1024 * 1024));
+                System.out.printf("      Max alloc:   %,d MB%n",
+                    device.getMaxAllocMemory() / (1024 * 1024));
+                System.out.printf("      Local mem:   %,d KB%n",
+                    device.getDeviceLocalMemorySize() / 1024);
+                System.out.printf("      Is FPGA:     %b%n", device.isPlatformFPGA());
+            }
+        }
+
+        System.out.printf("%nDefault device: %s%n",
+            runtime.getDefaultDevice().getDeviceName());
+    }
+}
+```
+
+---
+
+## Selecting a device for an execution plan
+
+Pass a `TornadoDevice` to `TornadoExecutionPlan.withDevice(TornadoDevice)` to override the default selection.
+
+<Tabs>
+  <Tab title="By backend + index">
+    ```java
+    import uk.ac.manchester.tornado.api.*;
+    import uk.ac.manchester.tornado.api.common.TornadoDevice;
+    import uk.ac.manchester.tornado.api.enums.TornadoVMBackendType;
+    import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
+
+    TornadoRuntime runtime = TornadoRuntimeProvider.getTornadoRuntime();
+
+    // Pick the first CUDA device by iterating backends
+    TornadoDevice cudaDevice = null;
+    for (int b = 0; b < runtime.getNumBackends(); b++) {
+        if (runtime.getBackendType(b) == TornadoVMBackendType.CUDA) {
+            cudaDevice = runtime.getBackend(b).getDevice(0);
+            break;
+        }
+    }
+
+    if (cudaDevice == null) {
+        throw new RuntimeException("No CUDA device found");
+    }
+
+    ImmutableTaskGraph snapshot = myTaskGraph.snapshot();
+    try (TornadoExecutionPlan plan = new TornadoExecutionPlan(snapshot)) {
+        plan.withDevice(cudaDevice).execute();
+    }
+    ```
+  </Tab>
+  <Tab title="By device index">
+    ```java
+    import uk.ac.manchester.tornado.api.*;
+    import uk.ac.manchester.tornado.api.common.TornadoDevice;
+    import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
+
+    // Backend 0, device 1 — second GPU on the first backend
+    TornadoDevice device =
+        TornadoRuntimeProvider.getTornadoRuntime()
+                              .getBackend(0)
+                              .getDevice(1);
+
+    try (TornadoExecutionPlan plan = new TornadoExecutionPlan(myTaskGraph.snapshot())) {
+        plan.withDevice(device).execute();
+    }
+    ```
+  </Tab>
+  <Tab title="Default device">
+    ```java
+    import uk.ac.manchester.tornado.api.*;
+    import uk.ac.manchester.tornado.api.common.TornadoDevice;
+    import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
+
+    // Uses the highest-priority device across all backends
+    TornadoDevice defaultDevice =
+        TornadoRuntimeProvider.getTornadoRuntime().getDefaultDevice();
+
+    System.out.println("Running on: " + defaultDevice.getDeviceName());
+
+    try (TornadoExecutionPlan plan = new TornadoExecutionPlan(myTaskGraph.snapshot())) {
+        plan.execute(); // implicitly uses the default device
+    }
+    ```
+  </Tab>
+  <Tab title="Largest GPU by memory">
+    ```java
+    import uk.ac.manchester.tornado.api.*;
+    import uk.ac.manchester.tornado.api.common.TornadoDevice;
+    import uk.ac.manchester.tornado.api.enums.TornadoDeviceType;
+    import uk.ac.manchester.tornado.api.runtime.TornadoRuntimeProvider;
+
+    TornadoRuntime runtime = TornadoRuntimeProvider.getTornadoRuntime();
+
+    TornadoDevice largest = null;
+    long maxMemory = 0;
+
+    for (int b = 0; b < runtime.getNumBackends(); b++) {
+        var backend = runtime.getBackend(b);
+        for (int d = 0; d < backend.getNumDevices(); d++) {
+            TornadoDevice dev = backend.getDevice(d);
+            if (dev.getDeviceType() == TornadoDeviceType.GPU
+                    && dev.getMaxGlobalMemory() > maxMemory) {
+                largest = dev;
+                maxMemory = dev.getMaxGlobalMemory();
+            }
+        }
+    }
+
+    System.out.printf("Largest GPU: %s (%.0f GB)%n",
+        largest.getDeviceName(), maxMemory / 1e9);
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Backend type quick-reference
+
+<CardGroup cols={2}>
+  <Card title="OPENCL" icon="circle">
+    Broadest hardware compatibility. Supports AMD, Intel, NVIDIA, and multi-core CPU targets via a single compilation path.
+  </Card>
+  <Card title="CUDA" icon="microchip">
+    Required for library tasks (cuBLAS, cuDNN, cuFFT, cuSPARSE, CUTLASS). Compiles Java kernels to PTX. Best raw throughput on NVIDIA hardware.
+  </Card>
+  <Card title="METAL" icon="apple">
+    Apple GPU acceleration on macOS and iOS via Metal Shading Language. Requires an Apple Silicon or recent Intel Mac with a Metal-capable GPU.
+  </Card>
+  <Card title="JAVA" icon="coffee">
+    JVM fallback that runs TornadoVM kernels as plain Java on the CPU. Useful for debugging correctness before deploying to a GPU.
+  </Card>
+</CardGroup>
+
+<Tip>
+  Check `device.getTornadoVMBackend() == TornadoVMBackendType.CUDA` before calling `libraryTask` in a `TaskGraph`. On non-CUDA backends the library task is silently skipped, which can cause result buffers to contain uninitialized data if you do not provide a CPU fallback.
+</Tip>

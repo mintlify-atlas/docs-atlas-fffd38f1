@@ -1,0 +1,231 @@
+---
+title: "CUDA Graphs: Capture and Replay Entire GPU Pipelines"
+sidebarTitle: "CUDA Graphs"
+description: "Eliminate per-iteration CPU overhead with CUDA Graph capture — one API call records JIT kernels, library tasks, and transfers for single-launch replay."
+---
+
+CUDA Graphs let NVIDIA GPUs execute a pre-recorded sequence of GPU commands — kernels, memory copies, library calls — with a single `cuGraphLaunch` instead of the individual dispatch overhead of each iteration. For compute loops that repeat the same pipeline hundreds or thousands of times, the per-iteration host-side launch cost of setting up kernel arguments, submitting commands to the CUDA driver, and synchronizing stream dependencies can become a measurable bottleneck. TornadoVM exposes CUDA Graph capture through a single method on `TornadoExecutionPlan`: call `plan.withCUDAGraph()` and the runtime records iteration zero, then replays the captured graph for every subsequent execution.
+
+<Note>
+  CUDA Graph support requires the **CUDA backend**. Build with `make BACKEND=cuda`. Both JIT-compiled Java kernels and library tasks (cuBLAS, cuFFT, cuDNN, etc.) are captured together in the same graph.
+</Note>
+
+## How CUDA Graph Capture Works in TornadoVM
+
+<Steps>
+  <Step title="Call plan.withCUDAGraph()">
+    Enable graph capture mode on the execution plan before the iteration loop. This is the only code change required.
+
+    ```java
+    try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+        plan.withCUDAGraph();   // arm capture
+        for (int i = 0; i < iterations; i++) {
+            plan.execute();     // iteration 0: capture; i > 0: replay
+        }
+    }
+    ```
+  </Step>
+  <Step title="Iteration 0: Graph Capture">
+    On the first call to `plan.execute()`, TornadoVM runs a pre-compilation pass (the `prepare()` hook on all library tasks) to create native handles, cuFFT plans, cuDNN descriptors, and workspace allocations. Allocation is **illegal** inside a CUDA capture region — `prepare()` guarantees it runs before capture begins. The runtime then opens a capture on the backend CUDA stream, executes the full pipeline once (transfers, JIT kernels, library calls), and closes the capture to produce a `CUgraph`. Per-call profiler timing is disabled during this iteration.
+  </Step>
+  <Step title="Iterations 1+: Graph Replay">
+    All subsequent `plan.execute()` calls dispatch the captured graph with a single `cuGraphLaunch`. The GPU executes the exact same command sequence as iteration 0 — no CPU-side argument marshalling, no per-task CUDA API calls, no stream-dependency setup. The host returns as soon as the launch is submitted.
+  </Step>
+</Steps>
+
+## The `prepare()` Hook: Why It Matters
+
+The most important constraint for CUDA Graph capture is that **no device memory allocations may happen inside the capture region**. Library contexts (cuBLAS handles, cuFFT plan workspaces, cuDNN descriptors) all require device allocations. TornadoVM handles this automatically through the `prepare()` hook:
+
+<CardGroup cols={2}>
+  <Card title="What prepare() Does" icon="wrench">
+    Before capture starts, the runtime calls `prepare()` on every library task in the graph. Each provider uses this hook to create and **cache** per-shape resources:
+    - cuBLAS: handle creation and optional workspace
+    - cuFFT: plan creation and device work area allocation
+    - cuDNN: convolution descriptors, algorithm selection, grow-only workspace
+    - cuBLASLt: matmul plan, 32 MiB device workspace
+
+    `prepare()` is **idempotent** — repeated calls with the same shape hit the cache and return immediately.
+  </Card>
+  <Card title="What dispatch() Does" icon="play">
+    Inside the capture region, `dispatch()` is called for each library task. Because `prepare()` has already allocated everything, `dispatch()` makes no device allocations — it only issues the native library call with the pre-computed handles, plans, and pointers. This makes `dispatch()` safe to call inside a CUDA stream capture.
+  </Card>
+</CardGroup>
+
+<Warning>
+  Changing the **data size** or **device buffer addresses** between replays invalidates the captured graph (device pointers are baked in at capture time). If your problem size changes, close the current `TornadoExecutionPlan`, create a new one, and let iteration 0 re-capture at the new shape.
+</Warning>
+
+## Complete Example: Matrix Multiply Loop
+
+The following example runs a cuBLAS SGEMM inside a CUDA Graph-captured execution plan for 500 iterations. Iteration 0 captures; iterations 1–499 replay the captured graph.
+
+```java
+import uk.ac.manchester.tornado.api.*;
+import uk.ac.manchester.tornado.api.enums.DataTransferMode;
+import uk.ac.manchester.tornado.api.types.arrays.FloatArray;
+import uk.ac.manchester.tornado.cublas.CuBlas;
+import uk.ac.manchester.tornado.cublas.enums.CuBlasOperation;
+
+int size = 2048;
+FloatArray matA   = new FloatArray(size * size);
+FloatArray matB   = new FloatArray(size * size);
+FloatArray output = new FloatArray(size * size);
+
+// ... initialize matA and matB ...
+
+TaskGraph graph = new TaskGraph("sgemm_loop")
+    .transferToDevice(DataTransferMode.EVERY_EXECUTION, matA, matB)
+    .task("preprocess", MyKernels::scale, matA, 0.5f)      // JIT kernel
+    .libraryTask("sgemm", CuBlas::cublasSgemm,             // cuBLAS library task
+            CuBlasOperation.CUBLAS_OP_N.operation(),
+            CuBlasOperation.CUBLAS_OP_N.operation(),
+            size, size, size,
+            1.0f, matB, size, matA, size,
+            0.0f, output, size)
+    .task("postprocess", MyKernels::relu, output)          // JIT kernel
+    .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+
+try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+    plan.withCUDAGraph();   // arm graph capture
+
+    long startMs = System.currentTimeMillis();
+    for (int iter = 0; iter < 500; iter++) {
+        // Modify host-side matA here if needed (transferred on EVERY_EXECUTION)
+        plan.execute();
+        // iter == 0: graph captured (includes EVERY_EXECUTION transfer + JIT + cuBLAS)
+        // iter > 0:  single cuGraphLaunch replays the entire recorded pipeline
+    }
+    long elapsedMs = System.currentTimeMillis() - startMs;
+    System.out.printf("500 iterations: %d ms (%.2f ms/iter)%n",
+            elapsedMs, elapsedMs / 500.0);
+}
+```
+
+Run the built-in CUDA Graph test for cuBLAS with pre/post JIT tasks:
+
+```bash
+tornado -m tornado.cublas/uk.ac.manchester.tornado.cublas.tests.TestCuBlasSgemvWithTasksCudaGraph
+```
+
+## What Gets Captured
+
+Everything that runs on the backend CUDA stream is recorded into the graph:
+
+<CardGroup cols={2}>
+  <Card title="Captured" icon="circle-check">
+    - `EVERY_EXECUTION` host-to-device transfers (recorded as `cuMemcpyHtoDAsync` nodes)
+    - JIT-compiled Java kernels (`@Parallel`, `KernelContext`)
+    - Library task dispatches (cuBLAS, cuFFT, cuDNN, cuSPARSE, CUTLASS)
+    - `EVERY_EXECUTION` device-to-host transfers
+    - Stream dependencies between all of the above
+  </Card>
+  <Card title="Not Captured" icon="circle-xmark">
+    - `FIRST_EXECUTION` transfers (these run before iteration 0, outside the capture region)
+    - `prepare()` allocations (run in the pre-compilation pass, also before capture)
+    - Per-call profiler timing (requires stream synchronization, which invalidates capture)
+    - JVM-side Java code between `plan.execute()` calls
+  </Card>
+</CardGroup>
+
+## Profiling a CUDA Graph Workload
+
+Because per-call profiler timing is disabled during capture, `--enableProfiler console` reports timing only for iteration 0 (the capture iteration). To measure steady-state throughput, time the loop externally as shown in the example above.
+
+For detailed per-kernel analysis of the captured graph, use **nsys**:
+
+<CodeGroup>
+```bash Console Profiler (iteration 0 only)
+tornado --enableProfiler console \
+  -m tornado.cublas/uk.ac.manchester.tornado.cublas.tests.TestCuBlasSgemvWithTasksCudaGraph
+```
+```bash nsys (full loop, including replays)
+# Record the entire loop including graph replays
+nsys profile --trace=cuda -o sgemm_graph \
+  tornado -m tornado.cublas/uk.ac.manchester.tornado.cublas.tests.TestCuBlasSgemvWithTasksCudaGraph
+
+# Inspect per-kernel and memcpy timing in the captured graph
+nsys stats --report cuda_gpu_trace sgemm_graph.nsys-rep
+
+# In the output:
+# - Iteration 0: individual kernel + memcpy rows (the capture pass)
+# - Iterations 1+: a single cuGraphLaunch row per iteration, no per-kernel overhead
+```
+</CodeGroup>
+
+<Tip>
+  In the nsys CUDA GPU trace, JIT kernels and cuBLAS/cuFFT/cuDNN library kernels all appear on the **same stream**, confirming that the in-order CUDA stream guarantee is preserved inside the captured graph.
+</Tip>
+
+## cuBLAS-Specific Graph Notes
+
+<Accordion title="Alpha and Beta are captured by value">
+  When using host pointer mode (the default), the `alpha` and `beta` scalars passed to cuBLAS factory methods are **baked into the captured graph by value**. Replaying the graph always uses the values from iteration 0. If `alpha` or `beta` must change between replays, create a new `TornadoExecutionPlan` to re-capture with the new values.
+</Accordion>
+
+<Accordion title="cuBLAS handle and workspace are pre-allocated">
+  The cuBLAS handle (and any user-specified workspace) is created in `prepare()`, before capture begins. Handle creation allocates device memory, which is illegal inside a capture region. TornadoVM ensures this happens automatically — you do not need to manage handle lifetime.
+</Accordion>
+
+<Accordion title="cuBLASLt plan cache is capture-safe">
+  cuBLASLt matmul plans (descriptors + heuristic algorithm + 32 MiB workspace) are also created in `prepare()`. The cuBLASLt `cublasLtMatmul` call inside `dispatch()` is therefore allocation-free and safe to record into the graph.
+</Accordion>
+
+## CUDA Graph with cuFFT and cuDNN
+
+CUDA Graph capture works identically for cuFFT and cuDNN library tasks.
+
+<Tabs>
+  <Tab title="cuFFT">
+    ```java
+    // FFT filter pipeline captured into a CUDA Graph
+    TaskGraph graph = new TaskGraph("filter")
+        .transferToDevice(DataTransferMode.EVERY_EXECUTION, signal)
+        .libraryTask("fwd",      CuFft::cufftForwardC2C, signal, freq, n, 1)
+        .task("lowpass",         Filters::lowPass, freq, cutoff)
+        .libraryTask("inv",      CuFft::cufftInverseC2C, freq, out, n, 1)
+        .task("normalize",       Filters::scaleBy, out, 1.0f / n)
+        .transferToHost(DataTransferMode.EVERY_EXECUTION, out);
+
+    try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+        plan.withCUDAGraph();
+        for (int i = 0; i < 1000; i++) plan.execute();
+    }
+    ```
+
+    Verify with:
+    ```bash
+    tornado-test -V uk.ac.manchester.tornado.unittests.cufft.TestCuFft#testRoundTripWithCudaGraph
+    ```
+  </Tab>
+  <Tab title="cuDNN">
+    ```java
+    // Conv2d captured into a CUDA Graph
+    TaskGraph graph = new TaskGraph("conv")
+        .transferToDevice(DataTransferMode.EVERY_EXECUTION, input, filter)
+        .libraryTask("conv", CuDnn::cudnnConv2d,
+                input, filter, output, n, c, h, w, k, r, s, pad, stride)
+        .transferToHost(DataTransferMode.EVERY_EXECUTION, output);
+
+    try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
+        plan.withCUDAGraph();
+        for (int i = 0; i < 1000; i++) plan.execute();
+    }
+    ```
+
+    Verify with:
+    ```bash
+    tornado-test -V uk.ac.manchester.tornado.unittests.cudnn.TestCuDnn#testConv2dWithCudaGraph
+    ```
+  </Tab>
+</Tabs>
+
+## Limitations and Constraints
+
+| Constraint | Detail |
+|---|---|
+| Fixed data sizes | Device pointers are baked into the captured graph. Changing the size of any buffer invalidates the graph and requires re-capture via a new `TornadoExecutionPlan`. |
+| Fixed alpha/beta | cuBLAS scalar arguments are captured by value (host pointer mode). Re-create the execution plan to change them. |
+| No per-call profiling during replay | `--enableProfiler console` only times iteration 0 (capture). Use `nsys` for replay timing. |
+| cuSPARSE workspace | cuSPARSE pre-allocates an 8 MiB workspace in `prepare()`. If the sparse matrix requires more, the graph must run once without `withCUDAGraph()` first to grow the workspace, then re-capture. |
+| `withBatch` unsupported | `TornadoExecutionPlan.withBatch()` is not supported with library tasks — use the library's own batched entry point (e.g. `cublasSgemmStridedBatched`). |
