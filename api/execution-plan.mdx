@@ -214,12 +214,12 @@ TornadoExecutionPlan plan = new TornadoExecutionPlan(itg);
   Removes any previously set memory cap, restoring the default behaviour (use as much device memory as the backend allows).
 </ParamField>
 
-<ParamField path="freeDeviceMemory()" type="TornadoExecutionPlan">
-  Returns all device buffers owned by this plan's task graphs to the TornadoVM buffer pool for reuse. The underlying device allocations are not immediately freed; the runtime reclaims them on demand.
-</ParamField>
-
 <ParamField path="getCurrentDeviceMemoryUsage()" type="long">
   Returns the current number of bytes consumed on the device by all task graphs in this plan.
+</ParamField>
+
+<ParamField path="resetDevice()" type="TornadoExecutionPlan">
+  Resets the internal GPU/CPU execution context to its default state. This cleans the code cache, clears all events associated with the current execution plan, and resets runtime parameters. Use after `close()` when you need guaranteed context cleanup in memory-constrained scenarios.
 </ParamField>
 
 ---

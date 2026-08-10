@@ -20,7 +20,8 @@ All factories are static methods on `uk.ac.manchester.tornado.cublas.CuBlas`. Pa
 | `cublasSgemm(opA, opB, m, n, k, α, A, lda, B, ldb, β, C, ldc)` | `cublasSgemm` | `C = α·op(A)·op(B) + β·C` |
 | `cublasSgemmTF32(...)` | `cublasSgemm` + TF32 math mode | Same as SGEMM, executed on TF32 Tensor Cores (~1e-4 rel. error) |
 | `cublasGemmExFP16(...)` | `cublasGemmEx` | FP16 inputs, FP16 output, FP32 Tensor Core accumulation |
-| `cublasGemmExFP16FP32(...)` | `cublasGemmEx` | FP16 inputs, FP32 output (standard inference config) |
+| `cublasGemmExFP16FP32(...)` | `cublasGemmEx` | FP16 inputs, FP32 output, FP32 Tensor Core accumulation |
+| `cublasGemmExBF16(...)` | `cublasGemmEx` | BF16 inputs and output, FP32 accumulation (`BFloat16Array`) |
 | `cublasSgemmStridedBatched(...)` | `cublasSgemmStridedBatched` | `C[i] = α·op(A[i])·op(B[i]) + β·C[i]` over a flat-array batch |
 
 ## cuBLASLt Factory Methods

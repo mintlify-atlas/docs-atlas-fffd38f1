@@ -97,7 +97,7 @@ One `TornadoBackend` instance exists per loaded backend (OpenCL, CUDA, SPIR-V, M
 </ResponseField>
 
 <ResponseField name="getName()" type="String">
-  Returns a human-readable backend name (e.g. `"OpenCL"`, `"PTX"`).
+  Returns a human-readable backend name (e.g. `"OpenCL"`, `"CUDADriver"`, `"Metal"`).
 </ResponseField>
 
 <ResponseField name="getBackendType()" type="TornadoVMBackendType">
@@ -174,11 +174,6 @@ One `TornadoBackend` instance exists per loaded backend (OpenCL, CUDA, SPIR-V, M
   Returns the number of processors available to the JVM. For physical GPU devices this delegates to `Runtime.getRuntime().availableProcessors()`; virtual devices override it to return the value from the descriptor file.
 </ResponseField>
 
-### Platform flags
-
-<ResponseField name="isPlatformFPGA()" type="boolean">
-  Returns `true` when the device is an FPGA or FPGA emulator. Use this to avoid NVIDIA/AMD-specific library tasks or SIMD vector types that FPGAs do not support.
-</ResponseField>
 
 ---
 
@@ -232,7 +227,6 @@ public class DeviceEnumeration {
                     device.getMaxAllocMemory() / (1024 * 1024));
                 System.out.printf("      Local mem:   %,d KB%n",
                     device.getDeviceLocalMemorySize() / 1024);
-                System.out.printf("      Is FPGA:     %b%n", device.isPlatformFPGA());
             }
         }
 

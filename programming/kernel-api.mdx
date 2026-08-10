@@ -298,11 +298,18 @@ Not every `KernelContext` feature is available on all backends. Unsupported oper
 TornadoVM exposes NVIDIA Tensor Core operations through `KernelContext` for FP16, BF16, INT8, and FP8 matrix multiply-accumulate workflows. These are low-level intrinsics intended for advanced CUDA programmers implementing custom mixed-precision linear-algebra kernels.
 
 ```java
-// Conceptual sketch — actual types depend on MMAShape chosen
-kc.mmaLoadA(fragA, sharedA, ldA, MMAShape.M16N16K16_F16);
-kc.mmaLoadB(fragB, sharedB, ldB, MMAShape.M16N16K16_F16);
-kc.mma(fragC, fragA, fragB, fragC, MMAShape.M16N16K16_F16);
-kc.mmaStore(sharedC, fragC, ldC, MMAShape.M16N16K16_F16);
+// Load fragments: shared-memory tiles are int[] with fp16 elements packed 2-per-int
+// mmaLoadA(int[] aTile, int wmmaK) -> HalfFloat[]
+// mmaLoadB(int[] bTile, int wmmaK) -> HalfFloat[]
+// mmaFragment(float initVal)       -> float[]       (initialise accumulator)
+// mma(HalfFloat[] fragA, HalfFloat[] fragB, float[] fragC, MMAShape) -> float[]
+// mmaStore(float[] fragD, FloatArray c, int tileRow, int tileCol, int dimN)
+
+HalfFloat[] fragA = kc.mmaLoadA(aTile, 16);
+HalfFloat[] fragB = kc.mmaLoadB(bTile, 16);
+float[]     fragC = kc.mmaFragment(0.0f);
+float[]     fragD = kc.mma(fragA, fragB, fragC, MMAShape.M16N8K16);
+kc.mmaStore(fragD, outputArray, tileRow, tileCol, dimN);
 ```
 
 <Note>

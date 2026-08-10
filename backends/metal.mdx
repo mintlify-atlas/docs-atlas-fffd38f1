@@ -120,21 +120,35 @@ Apple Metal exposes hardware-accelerated matrix multiply-accumulate through `sim
 
 ```java
 void matmulKernel(KernelContext ctx,
-                  HalfFloatArray a, HalfFloatArray b, FloatArray c,
+                  FloatArray a, FloatArray b, FloatArray c,
                   int m, int n, int k) {
-    // Load 8x8 fragments from shared (threadgroup) memory
-    int fragA = ctx.simdgroupMatrixLoad(a, ctx.localIdx, k);
-    int fragB = ctx.simdgroupMatrixLoad(b, ctx.localIdx, n);
-    // Multiply-accumulate: fragC = fragA * fragB + fragC
-    // Lowers to simdgroup_multiply_accumulate in MSL
-    int fragC = ctx.simdgroupMatrixMultiplyAccumulate(fragA, fragB, 0);
-    // Store the result fragment back
-    ctx.simdgroupMatrixStore(c, fragC, ctx.localIdx, n);
+    // Tile origins for this SIMD group (one 8×8 output tile per group)
+    int tilesPerRow = n / 8;
+    int tileIdx   = ctx.groupIdx;
+    int tileRow   = tileIdx / tilesPerRow;
+    int tileCol   = tileIdx % tilesPerRow;
+
+    int aBase = tileRow * 8 * k;      // A[M][K] row-major, tile origin
+    int bBase = tileCol * 8;          // B[K][N] row-major, tile origin
+    int cBase = tileRow * 8 * n + tileCol * 8;
+
+    // Accumulate over the K dimension in 8-column steps
+    Matrix8x8Float acc = ctx.simdgroupMatrixZero();
+    for (int p = 0; p < k; p += 8) {
+        // Load 8×8 fragments — lowers to simdgroup_load in MSL
+        Matrix8x8Float fragA = ctx.simdgroupMatrixLoad(a, aBase + p, k);
+        Matrix8x8Float fragB = ctx.simdgroupMatrixLoad(b, bBase + p * n, n);
+        // Multiply-accumulate: acc = fragA * fragB + acc
+        // Lowers to simdgroup_multiply_accumulate in MSL
+        acc = ctx.simdgroupMatrixMultiplyAccumulate(fragA, fragB, acc);
+    }
+    // Store the result fragment — lowers to simdgroup_store in MSL
+    ctx.simdgroupMatrixStore(acc, c, cBase, n);
 }
 ```
 
 <Note>
-  SIMDGROUP matrix operations (`simdgroup_multiply_accumulate`) require Apple Silicon hardware and macOS 13 or later. The operation computes `a * b + c` for three 8×8 fragments, producing a new fragment. An ordering `threadgroup_barrier` is inserted automatically by the compiler to keep fragment load, MMA, and store in the correct sequence.
+  SIMDGROUP matrix operations (`simdgroup_multiply_accumulate`) require Apple Silicon hardware and macOS 13 or later. Each operation computes `a * b + c` for three `Matrix8x8Float` fragments and returns the new accumulator fragment. The surrounding tiling loop is ordinary Java compiled by TornadoVM's Metal backend; only the `simdgroupMatrixLoad`, `simdgroupMatrixMultiplyAccumulate`, and `simdgroupMatrixStore` calls are replaced by hardware-level Metal intrinsics (`MetalSimdgroupMatrixLoadNode`, `MetalSimdgroupMatrixMmaNode`, `MetalSimdgroupMatrixStoreNode` IR nodes). The local work size must be 32 (one full Apple Silicon SIMD group) per output tile.
 </Note>
 
 ## macOS Deployment Target and SDK Compatibility

@@ -12,7 +12,7 @@ Before installing the CUDA backend, ensure the following are available on your s
 
 <CardGroup cols={2}>
   <Card title="NVIDIA GPU" icon="microchip">
-    Any CUDA-capable NVIDIA GPU. Tensor Core features require Volta architecture (sm_70) or newer; FP16 GemmEx requires Ampere (sm_80) or newer.
+    Any CUDA-capable NVIDIA GPU. Tensor Core `mma.sync` intrinsics (FP16, BF16, INT8, FP8) and FP16 GemmEx via cuBLASLt require Ampere (sm_80) or newer. FP8 MMA requires Ada/Hopper (sm_89+).
   </Card>
   <Card title="CUDA Toolkit" icon="wrench">
     Install the CUDA Toolkit from [developer.nvidia.com/cuda-downloads](https://developer.nvidia.com/cuda-downloads). The toolkit must include `nvrtc` (NVIDIA Runtime Compilation). `/usr/local/cuda` or `$CUDA_PATH` must be set.
@@ -138,7 +138,9 @@ TaskGraph tg = new TaskGraph("ml_pipeline")
     .task("preprocess", Kernels::normalize, input)
     // Native cuBLAS SGEMM on the same device buffer
     .libraryTask("gemm", CuBlas::cublasSgemm,
-            CUBLAS_OP_N, CUBLAS_OP_N, m, n, k,
+            CuBlasOperation.CUBLAS_OP_N.operation(),
+            CuBlasOperation.CUBLAS_OP_N.operation(),
+            m, n, k,
             alpha, weights, lda, input, ldb, beta, output, ldc)
     // JIT-compiled Java activation kernel
     .task("activate", Kernels::relu, output)
@@ -160,22 +162,40 @@ TaskGraph tg = new TaskGraph("ml_pipeline")
 
 ### Tensor Core MMA Intrinsics
 
-`KernelContext` exposes `mma.sync` Tensor Core instructions directly from Java. FP16 (`m16n8k16` → FP32) and INT8 (`m16n8k32` → INT32) shapes are supported, with swizzled shared-memory staging:
+`KernelContext` exposes `mma.sync` Tensor Core instructions directly from Java. FP16 (`m16n8k16` → FP32) and INT8 (`m16n8k32` → INT32) shapes are supported. Matrix tiles are staged in shared memory as int-packed fp16 pairs, and the warp-collective MMA call produces a per-lane accumulator fragment:
 
 ```java
-void tensorCoreKernel(KernelContext ctx, HalfFloatArray a, HalfFloatArray b, FloatArray c) {
-    // Load A and B fragments into warp-level registers
-    int fragA = ctx.mmaLoadA(a, /* row */ ctx.localIdx, /* stride */ 16);
-    int fragB = ctx.mmaLoadB(b, /* row */ ctx.localIdx, /* stride */ 8);
-    // Multiply-accumulate: fragD = fragA * fragB + fragC
-    int fragD = ctx.mma(fragA, fragB, /* accum */ 0);
-    // Store result
-    ctx.mmaStore(c, fragD, /* row */ ctx.localIdx, /* stride */ 8);
+void tensorCoreKernel(KernelContext ctx,
+                      HalfFloatArray a, HalfFloatArray b, FloatArray c,
+                      int m, int n, int k) {
+    // Allocate shared-memory tiles (int-packed: two fp16 per int)
+    int[] aTile = ctx.allocateIntLocalArray(m * k / 2);
+    int[] bTile = ctx.allocateIntLocalArray(k * n / 2);
+
+    // Pack two consecutive fp16 values from A into each int slot
+    int tid = ctx.localIdx;
+    int lo = a.get(tid * 2).getHalfFloatValue() & 0xFFFF;
+    int hi = a.get(tid * 2 + 1).getHalfFloatValue() & 0xFFFF;
+    aTile[tid] = lo | (hi << 16);
+    ctx.localBarrier();
+
+    // Declare a zeroed fp32 accumulator fragment (4 registers per lane)
+    float[] fragC = ctx.mmaFragment(0.0f);
+
+    // Load per-lane A and B fragments from the int-packed shared-memory tiles
+    HalfFloat[] fragA = ctx.mmaLoadA(aTile, /* wmmaK */ k);
+    HalfFloat[] fragB = ctx.mmaLoadB(bTile, /* wmmaK */ k);
+
+    // Warp-collective MMA: fragD = fragA * fragB + fragC  (m16n8k16, fp16→fp32)
+    float[] fragD = ctx.mma(fragA, fragB, fragC, MMAShape.M16N8K16);
+
+    // Store the result fragment to global output
+    ctx.mmaStore(fragD, c, /* tileRow */ ctx.groupIdx, /* tileCol */ ctx.groupIdy, n);
 }
 ```
 
 <Note>
-  Tensor Core MMA intrinsics require a Volta (sm_70) or newer GPU. The Graal lowering phase emits `CUDAMMAComputeNode`, `CUDAMMALoadANode`, and `CUDAMMAStoreNode` IR nodes, which are serialised to `mma.sync.aligned` PTX instructions by `CUDATensorCoreSupportPhase`.
+  Tensor Core MMA intrinsics require an Ampere (sm_80) or newer GPU. The Graal lowering phase emits `CUDAMMAComputeNode`, `CUDAMMALoadANode`, and `CUDAMMAStoreNode` IR nodes, which are serialised to `mma.sync.aligned` PTX instructions by `CUDATensorCoreSupportPhase`. Matrix tiles must be staged in int-packed shared-memory arrays before calling `mmaLoadA`/`mmaLoadB`.
 </Note>
 
 ### CUDA Graphs

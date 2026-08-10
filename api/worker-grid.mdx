@@ -135,8 +135,20 @@ All three `WorkerGrid` classes inherit from `AbstractWorkerGrid`, which provides
   Returns a 3-element array of the computed workgroup counts: `globalWork[i] / localWork[i]` for each dimension.
 </ResponseField>
 
+<ResponseField name="getGlobalOffset()" type="long[]">
+  Returns the 3-element global offset array `[x, y, z]`. The offset shifts the starting global ID in each dimension. Defaults to `[0, 0, 0]`.
+</ResponseField>
+
+<ResponseField name="setGlobalOffset(long x, long y, long z)" type="void">
+  Sets the global offset for each dimension. The offset is added to the base global thread ID computed from the workgroup index, enabling sub-range dispatch within a larger iteration space.
+</ResponseField>
+
 <ResponseField name="setLocalWorkToNull()" type="void">
   Clears the local work size, reverting to driver-chosen workgroup dimensions.
+</ResponseField>
+
+<ResponseField name="setNumberOfWorkgroupsToNull()" type="void">
+  Clears the precomputed workgroup-count array. The count is automatically recomputed the next time `setLocalWork()` is called.
 </ResponseField>
 
 ---

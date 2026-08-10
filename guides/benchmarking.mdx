@@ -69,10 +69,27 @@ usage: tornado-benchmarks.py [-h] [--validate] [--default] [--medium]
                              [--iterations ITERATIONS] [--full]
                              [--skipSequential] [--skipParallel]
                              [--skipDevices SKIP_DEVICES] [--verbose]
-                             [--printBenchmarks] [--jmh]
+                             [--printBenchmarks]
 
 Tool to execute benchmarks in TornadoVM. With no options, it runs all
-benchmarks with the default size.
+benchmarks with the default size
+
+optional arguments:
+  -h, --help            show this help message and exit
+  --validate            Enable result validation
+  --default             Run default benchmark configuration
+  --medium              Run benchmarks with medium sizes
+  --iterations ITERATIONS
+                        Set the number of iterations
+  --full                Run for all sizes in all devices. Including big data
+                        sizes
+  --skipSequential      Skip java version
+  --skipParallel        Skip parallel version
+  --skipDevices SKIP_DEVICES
+                        Skip devices. Provide a list of devices (e.g., 0,1)
+  --verbose, -V         Enable verbose
+  --printBenchmarks     Print the list of available benchmarks
+  --jmh                 Run with JMH
 ```
 
 ### Common Invocations
@@ -286,7 +303,7 @@ Custom benchmarks extend the `BenchmarkDriver` base class, which provides the it
 </Accordion>
 
 <Accordion title="Allow enough warm-up iterations">
-  The first iteration includes LLVM/NVRTC kernel compilation time and can be 10–100× slower than steady-state. Exclude `firstIteration` timings from speedup analysis, or use JMH which handles warm-up automatically. The default benchmark runner uses 101 iterations (1 warm-up + 100 measured).
+  The first iteration includes LLVM/NVRTC kernel compilation time and can be 10–100× slower than steady-state. Exclude `firstIteration` timings from speedup analysis, or use JMH which handles warm-up automatically. The default benchmark runner uses 131 iterations (approximately 130 measured iterations).
 </Accordion>
 
 <Accordion title="Understand JIT compilation effects">

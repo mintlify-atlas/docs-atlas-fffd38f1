@@ -358,9 +358,9 @@ TornadoVM requires a set of JVM flags (`--module-path`, `--add-exports`, JVMCI s
     Use `-D<graphName>.<taskName>.device=<driver>:<device>` to target a specific GPU or CPU. Run `tornado --devices` first to find the right IDs.
   </Card>
   <Card title="Enable the Profiler" icon="chart-bar">
-    Add `--enableProfiler console` (tornado) or `-Dtornado.profiler=console` (argfile) to print per-kernel dispatch, data transfer, and JIT compilation times.
+    Add `--enableProfiler console` (tornado) or `-Dtornado.profiler=true` (argfile) to print per-kernel dispatch, data transfer, and JIT compilation times.
   </Card>
   <Card title="Print the Generated Kernel" icon="terminal">
-    Pass `--printKernel` to `tornado` or `-Dtornado.print.kernel=true` to the argfile invocation to see the CUDA PTX, OpenCL C, or Metal MSL that TornadoVM generated from your Java method.
+    Pass `--printKernel` to `tornado` or `-Dtornado.printKernel=true` to the argfile invocation to see the CUDA PTX, OpenCL C, or Metal MSL that TornadoVM generated from your Java method.
   </Card>
 </CardGroup>

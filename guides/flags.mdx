@@ -93,7 +93,6 @@ tornado --jvm "-Dtornado.print.kernel.dir=/tmp/matmul.cl" \
 | `-Dtornado.profiler=true` | Enables profiling and prints metrics as JSON to stdout. |
 | `-Dtornado.log.profiler=true` | Collects profiling metrics internally without printing. |
 | `-Dtornado.profiler.dump.dir=FILENAME` | Saves profiling output to the specified file. |
-| `-Dtornado.ns.time=true` | Uses nanoseconds for all timing measurements (default: `true`). |
 
   </Tab>
 </Tabs>
@@ -174,6 +173,7 @@ tornado --jvm "-Ds0.t0.device=1:0" \
 |---|---|
 | `-Dtornado.reuse.device.buffers=false` | Disables reusing device buffers across executions of the same task graph (default: `true`). |
 | `-Dtornado.deallocate.buffers=false` | Disables freeing device resources when the execution plan closes (default: `true`). |
+| `-Dtornado.ns.time=true` | Uses nanoseconds for all timing measurements (default: `true`). |
 
 </Accordion>
 

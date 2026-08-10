@@ -59,16 +59,29 @@ try (TornadoExecutionPlan plan = new TornadoExecutionPlan(graph.snapshot())) {
 ## Provider Catalog
 
 <Accordion title="nvidia/cublas — Dense Linear Algebra">
-  FP32, TF32, and FP16 GEMV and GEMM operations. cuBLAS uses **column-major** storage; for row-major TornadoVM arrays either pass the transpose op (`SGEMV`) or swap operands (`SGEMM`).
+  FP32, TF32, FP16, and BF16 GEMV and GEMM operations. cuBLAS uses **column-major** storage; for row-major TornadoVM arrays either pass the transpose op (`SGEMV`) or swap operands (`SGEMM`).
 
   | Factory | Operation |
   |---|---|
   | `CuBlas::cublasSgemv` | `y = α·op(A)·x + β·y` |
   | `CuBlas::cublasSgemm` | `C = α·op(A)·op(B) + β·C` |
   | `CuBlas::cublasSgemmTF32` | SGEMM on TF32 Tensor Cores |
-  | `CuBlas::cublasGemmExFP16` | FP16 Tensor Core GEMM |
+  | `CuBlas::cublasGemmExFP16` | FP16 inputs, FP16 output, FP32 Tensor Core accumulation |
+  | `CuBlas::cublasGemmExFP16FP32` | FP16 inputs, FP32 output, FP32 Tensor Core accumulation |
+  | `CuBlas::cublasGemmExBF16` | BF16 inputs and output, FP32 accumulation |
   | `CuBlas::cublasSgemmStridedBatched` | Batched SGEMM over flat arrays |
-  | `CuBlasLt::ltMatmulGeluBiasFP16` | Fused `GELU(A·B + bias)`, FP16 |
+</Accordion>
+
+<Accordion title="nvidia/cublaslt — Fused-Epilogue GEMM">
+  FP32, FP16, and FP8 matmul with fused bias and activation epilogues via the cuBLASLt API. Plans (descriptors + heuristic-selected algorithm) are created once per problem shape and cached with a 32 MiB device workspace.
+
+  | Factory | Epilogue | Notes |
+  |---|---|---|
+  | `CuBlasLt::ltMatmulFP32` | None | FP32 matmul with plan caching |
+  | `CuBlasLt::ltMatmulFP16` | None | FP16 matmul, FP32 Tensor Core accumulation |
+  | `CuBlasLt::ltMatmulFP8` | None | E4M3 operands, FP16 output, TN layout, `ld` must be multiple of 16 B |
+  | `CuBlasLt::ltMatmulBiasFP16` | `BIAS` | `C = op(A)·op(B) + bias`, fused |
+  | `CuBlasLt::ltMatmulGeluBiasFP16` | `GELU_BIAS` | `C = GELU(op(A)·op(B) + bias)`, tanh approximation, fully fused |
 </Accordion>
 
 <Accordion title="nvidia/cufft — Fast Fourier Transforms">

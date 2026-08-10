@@ -1,77 +1,42 @@
 ---
 title: "Deploying and Running TornadoVM on Cloud Instances"
 sidebarTitle: "Cloud"
-description: "Run TornadoVM on AWS GPU and CPU cloud instances, configure the environment from scratch, and integrate accelerated builds into CI/CD pipelines."
+description: "Run TornadoVM on AWS cloud instances with GPU or CPU devices. Setup is identical to a local Linux installation — install drivers, build TornadoVM, and source the environment."
 ---
 
-Cloud infrastructure gives you on-demand access to the same GPU hardware that drives local TornadoVM workloads, without needing dedicated physical machines. TornadoVM runs on any Linux-based cloud VM: GPU-equipped instances unlock the full range of OpenCL and CUDA backends, while CPU-only instances can still execute kernels via the OpenCL CPU device. The installation procedure on a fresh cloud VM is identical to a local Linux setup — the key differences are instance selection, driver bootstrapping, and environment persistence across sessions.
+TornadoVM runs on any Linux-based cloud VM, including AWS instances equipped with NVIDIA or AMD GPUs. GPU-equipped instances unlock the full range of OpenCL and CUDA backends, while CPU-only instances can still execute kernels via the OpenCL CPU device.
 
-## Choosing a Cloud Instance
+## Running on AWS for CPUs and GPUs
 
-### AWS GPU Instances
+The installation and execution instructions for running TornadoVM on AWS CPU and GPU instances are **identical to those for running locally**. There is no cloud-specific build process or runtime configuration.
 
-AWS Elastic Compute Cloud (EC2) offers several GPU instance families suitable for TornadoVM workloads.
+Follow the standard installation guide to build TornadoVM on your cloud instance:
 
-<CardGroup cols={2}>
-  <Card title="p3 / p4 Series" icon="bolt">
-    **NVIDIA V100 / A100** — Best for compute-intensive TornadoVM kernels (NBody, DFT, MatMul). Use `p3.2xlarge` as a cost-effective entry point.
-  </Card>
-  <Card title="g4dn / g5 Series" icon="display">
-    **NVIDIA T4 / A10G** — Good general-purpose GPU instances. `g4dn.xlarge` is the most economical GPU instance for TornadoVM experiments.
-  </Card>
-  <Card title="g4ad Series" icon="microchip">
-    **AMD Radeon Pro V520** — Supports the OpenCL backend. Useful for testing cross-vendor kernel portability.
-  </Card>
-  <Card title="c5 / m6i (CPU only)" icon="server">
-    **Intel Xeon** — No GPU, but TornadoVM's OpenCL CPU device still works. Good for CI/CD and unit-test pipelines.
-  </Card>
-</CardGroup>
+<Card title="Installation Guide" icon="wrench" href="/installation">
+  Step-by-step instructions for cloning, building, and verifying TornadoVM on Linux — applicable to any AWS instance.
+</Card>
 
-<Tip>
-  For initial experiments, start with a `g4dn.xlarge` (NVIDIA T4, 16 GB GPU RAM, 4 vCPU). It offers the best cost-to-performance ratio for TornadoVM kernel evaluation on AWS.
-</Tip>
+### Quick-start on a fresh GPU instance
 
-### Instance Selection Guide
-
-| Instance | GPU | vCPU | GPU RAM | Best For |
-|---|---|---|---|---|
-| `g4dn.xlarge` | NVIDIA T4 | 4 | 16 GB | Development, benchmarking |
-| `g4dn.12xlarge` | 4× NVIDIA T4 | 48 | 64 GB | Multi-device TornadoVM |
-| `p3.2xlarge` | NVIDIA V100 | 8 | 16 GB | High-throughput compute |
-| `p3.8xlarge` | 4× NVIDIA V100 | 32 | 64 GB | Large-scale parallel workloads |
-| `g5.xlarge` | NVIDIA A10G | 4 | 24 GB | Mixed ML + TornadoVM tasks |
-| `c5.2xlarge` | *(none)* | 8 | — | CPU OpenCL, CI/CD pipelines |
-
----
-
-## Setting Up TornadoVM on a Fresh GPU Instance
-
-The following steps apply to a fresh **Ubuntu 22.04 LTS** EC2 instance with NVIDIA GPU. The procedure is identical to a local Linux installation.
+The steps below apply to a fresh **Ubuntu 22.04 LTS** EC2 instance with NVIDIA GPU. They mirror the local Linux setup exactly.
 
 <Steps>
-  <Step title="Launch and connect to the instance">
-    Launch your chosen EC2 instance with an Ubuntu 22.04 AMI. Use a Deep Learning AMI if you want NVIDIA drivers pre-installed, or a plain Ubuntu AMI if you prefer full control.
-
+  <Step title="Connect to the instance">
     ```bash
     ssh -i ~/.ssh/my-key.pem ubuntu@<INSTANCE_PUBLIC_IP>
     ```
   </Step>
 
-  <Step title="Install NVIDIA drivers and CUDA toolkit (GPU instances)">
-    If using a plain Ubuntu AMI, install the NVIDIA driver and CUDA toolkit:
+  <Step title="Install NVIDIA drivers (GPU instances)">
+    If using a plain Ubuntu AMI, install the NVIDIA driver and reboot:
 
     ```bash
-    # Update packages
     sudo apt-get update && sudo apt-get upgrade -y
-
-    # Install NVIDIA driver (recommended version for CUDA 12)
     sudo apt-get install -y nvidia-driver-525
-
-    # Reboot to load the driver
     sudo reboot
     ```
 
-    After reboot, verify:
+    After reboot, verify the driver is loaded:
 
     ```bash
     nvidia-smi
@@ -89,12 +54,7 @@ The following steps apply to a fresh **Ubuntu 22.04 LTS** EC2 instance with NVID
       cmake \
       maven \
       python3 \
-      python3-pip \
-      git \
-      wget
-
-    # Verify Java
-    java -version
+      git
     ```
   </Step>
 
@@ -103,11 +63,12 @@ The following steps apply to a fresh **Ubuntu 22.04 LTS** EC2 instance with NVID
     git clone https://github.com/beehive-lab/TornadoVM.git
     cd TornadoVM
 
-    # Build with CUDA + OpenCL backends
+    # Build with CUDA + OpenCL backends (GPU instance)
     make BACKEND=opencl,cuda
-    ```
 
-    The build downloads a managed JDK (GraalVM or OpenJDK) and compiles all backends. This typically takes 5–15 minutes on a `g4dn.xlarge`.
+    # Or OpenCL only (CPU-only instance)
+    make BACKEND=opencl
+    ```
   </Step>
 
   <Step title="Load the TornadoVM environment">
@@ -115,7 +76,7 @@ The following steps apply to a fresh **Ubuntu 22.04 LTS** EC2 instance with NVID
     source setvars.sh
     ```
 
-    Add this to `~/.bashrc` for persistence across SSH sessions:
+    Add to `~/.bashrc` for persistence across SSH sessions:
 
     ```bash
     echo "source ~/TornadoVM/setvars.sh" >> ~/.bashrc
@@ -130,8 +91,6 @@ The following steps apply to a fresh **Ubuntu 22.04 LTS** EC2 instance with NVID
     # Run a quick sanity check
     tornado -m tornado.examples/uk.ac.manchester.tornado.examples.VectorAddInt 1024
     ```
-
-    You should see the NVIDIA T4 (or your instance GPU) listed as an available device.
   </Step>
 </Steps>
 
@@ -147,7 +106,7 @@ make BACKEND=opencl
 
 source setvars.sh
 
-# List devices – you should see the CPU OpenCL device
+# List devices — you should see the CPU OpenCL device
 tornado --devices
 
 # Force execution on the CPU OpenCL device (device 0:0 is typically the first device)
@@ -156,14 +115,14 @@ tornado --jvm="-Ds0.t0.device=0:0" \
 ```
 
 <Warning>
-  CPU OpenCL performance is generally lower than native Java for small data sizes due to kernel compilation and data-transfer overhead. Always test with sufficiently large arrays (≥ 1M elements) to see meaningful speedups on the CPU device.
+  CPU OpenCL performance is generally lower than native Java for small data sizes due to kernel compilation and data-transfer overhead. Test with sufficiently large arrays to see meaningful speedups.
 </Warning>
 
 ---
 
 ## Environment Variables Reference
 
-Set these in `~/.bashrc` or your CI/CD environment configuration:
+Set these in `~/.bashrc` or your CI/CD environment configuration. Running `source setvars.sh` sets all of them automatically.
 
 <Accordion title="Required environment variables">
 
@@ -174,101 +133,5 @@ Set these in `~/.bashrc` or your CI/CD environment configuration:
 | `TORNADO_SDK` | Path to the compiled SDK | `$TORNADOVM_HOME/bin/sdk` |
 | `PATH` | Must include `$TORNADO_SDK/bin` | Managed by `setvars.sh` |
 | `LD_LIBRARY_PATH` | Native library path for GPU backends | `$TORNADO_SDK/lib` |
-| `CMAKE_ROOT` | Required if cmake is non-standard location | `/usr/local/cmake-3.25/` |
 
 </Accordion>
-
-<Note>
-  Running `source setvars.sh` sets all of these automatically. You only need to set them manually in environments where you cannot source the script (e.g., some CI/CD systems that do not execute `.bashrc`).
-</Note>
-
----
-
-## Running TornadoVM in CI/CD Pipelines
-
-<Tabs>
-  <Tab title="GitHub Actions (CPU only)">
-    For unit tests and compilation checks on standard GitHub-hosted runners (no GPU):
-
-    ```yaml
-    name: TornadoVM CI
-
-    on: [push, pull_request]
-
-    jobs:
-      build-and-test:
-        runs-on: ubuntu-22.04
-        steps:
-          - uses: actions/checkout@v4
-
-          - name: Set up Java 21
-            uses: actions/setup-java@v4
-            with:
-              java-version: '21'
-              distribution: 'temurin'
-
-          - name: Install dependencies
-            run: |
-              sudo apt-get update
-              sudo apt-get install -y cmake python3 python3-pip ocl-icd-opencl-dev
-
-          - name: Build TornadoVM (OpenCL backend)
-            run: make BACKEND=opencl
-
-          - name: Load environment and run tests
-            run: |
-              source setvars.sh
-              tornado-test --verbose -J"-Xmx4g"
-    ```
-  </Tab>
-  <Tab title="Self-hosted GPU Runner">
-    For GPU benchmarks on a self-hosted EC2 runner registered with GitHub Actions:
-
-    ```yaml
-    name: TornadoVM GPU Benchmarks
-
-    on:
-      schedule:
-        - cron: '0 2 * * 1'   # Weekly Monday at 2 AM
-
-    jobs:
-      gpu-benchmark:
-        runs-on: [self-hosted, gpu, linux]
-        steps:
-          - uses: actions/checkout@v4
-
-          - name: Build TornadoVM
-            run: make BACKEND=opencl,cuda
-
-          - name: Run benchmarks
-            run: |
-              source setvars.sh
-              tornado-benchmarks.py --iterations 50 --default > benchmark-results.txt
-
-          - name: Upload results
-            uses: actions/upload-artifact@v4
-            with:
-              name: benchmark-results
-              path: benchmark-results.txt
-    ```
-  </Tab>
-</Tabs>
-
----
-
-## Cost Considerations
-
-<CardGroup cols={2}>
-  <Card title="Use Spot Instances" icon="tag">
-    AWS Spot Instances for `g4dn.xlarge` can be up to **70% cheaper** than On-Demand pricing. TornadoVM benchmarks and batch jobs are ideal spot workloads since they are stateless.
-  </Card>
-  <Card title="Stop Instances When Idle" icon="pause">
-    GPU EC2 instances accrue charges even when idle. Use AWS Instance Scheduler or auto-shutdown scripts to stop instances after benchmark jobs complete.
-  </Card>
-  <Card title="Benchmark Data Size" icon="chart-bar">
-    Always run benchmarks with large data sizes (≥ 4M elements) on cloud GPUs. Small workloads may not amortise the PCIe data-transfer cost, making GPU execution appear slower.
-  </Card>
-  <Card title="Use EBS Snapshots" icon="floppy-disk">
-    Snapshot your EC2 root volume after a successful TornadoVM build. Launching from a snapshot eliminates the 5–15 minute build time on every new instance.
-  </Card>
-</CardGroup>

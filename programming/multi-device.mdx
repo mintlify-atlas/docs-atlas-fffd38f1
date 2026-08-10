@@ -268,25 +268,12 @@ public class MultiDeviceExample {
 
 ## Dynamic Reconfiguration (Research Feature)
 
-TornadoVM can automatically migrate tasks to the fastest available device at runtime using the dynamic reconfiguration API. This feature is **opt-in** and is maintained as a research capability.
+TornadoVM includes a dynamic reconfiguration mode (`DRMode`) that can evaluate execution across all available devices. This feature is **not enabled automatically** and is maintained as a research capability rather than a core runtime feature.
 
-```java
-import uk.ac.manchester.tornado.api.enums.Policy;
-import uk.ac.manchester.tornado.api.enums.DRMode;
+`DRMode` is an enum in `uk.ac.manchester.tornado.api` with two values:
 
-try (TornadoExecutionPlan plan = new TornadoExecutionPlan(itg)) {
-    plan.withDynamicReconfiguration(Policy.PERFORMANCE, DRMode.Parallel)
-        .execute();
-}
-```
-
-<Accordion title="Available dynamic reconfiguration policies">
-  | Policy | Behaviour |
-  |---|---|
-  | `PERFORMANCE` | Evaluates all devices after a warm-up phase (excludes JIT compilation time) and selects the fastest. |
-  | `END_2_END` | Evaluates all devices including JIT compilation and buffer allocation time. |
-  | `LATENCY` | Switches to whichever device finishes first without waiting for all devices to complete. |
-</Accordion>
+- **`DRMode.SERIAL`** — The runtime evaluates all devices sequentially (compiles and runs each `ImmutableTaskGraph` one after another) before making a device-switching decision.
+- **`DRMode.PARALLEL`** — The runtime evaluates all devices in parallel, mapping each physical accelerator to a separate Java thread.
 
 <Warning>
   Dynamic reconfiguration only explores **single-device** execution paths. It does not distribute tasks across multiple devices simultaneously.

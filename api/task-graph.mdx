@@ -137,6 +137,8 @@ Data transfers between the JVM heap and device memory are declared explicitly on
 
 ### DataTransferMode Constants
 
+`DataTransferMode` is a utility class (not an enum) in `uk.ac.manchester.tornado.api.enums` that exposes three `static final int` constants. Pass these constants directly to `transferToDevice()` and `transferToHost()`.
+
 <ResponseField name="FIRST_EXECUTION" type="int = 0">
   Copies data to/from the device only during the very first execution of the task graph. Subsequent executions reuse the on-device buffer as read-only. Use for constant inputs such as model weights or look-up tables.
 </ResponseField>
@@ -151,7 +153,7 @@ Data transfers between the JVM heap and device memory are declared explicitly on
 
 ---
 
-## Snapshotting and Device Selection
+## Snapshotting
 
 <ParamField path="snapshot()" type="ImmutableTaskGraph">
   Seals the current state of the `TaskGraph` into an `ImmutableTaskGraph`. The immutable snapshot can be passed to a `TornadoExecutionPlan`. The original `TaskGraph` remains mutable and can be modified to produce further snapshots.
@@ -161,8 +163,33 @@ Data transfers between the JVM heap and device memory are declared explicitly on
   ```
 </ParamField>
 
-<ParamField path="freeDeviceMemory()" type="void">
-  Marks all device buffers owned by this graph as available for reuse by the TornadoVM buffer pool. This does **not** free the underlying device allocation immediately; the runtime reclaims the memory when needed.
+---
+
+## Pre-built Native Tasks
+
+For advanced use cases, TornadoVM can schedule pre-built native kernels (e.g., OpenCL C source files) without going through the Java JIT path.
+
+<ParamField path="prebuiltTask(String id, String entryPoint, String filename, AccessorParameters accessorParameters)" type="TaskGraph">
+  Adds a pre-built native kernel task. TornadoVM loads and compiles the native source at the path specified by `filename` and invokes the function named `entryPoint`.
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `id` | `String` | Unique task identifier within this graph. |
+  | `entryPoint` | `String` | Name of the kernel function to invoke (e.g., `"vectorAdd"`). |
+  | `filename` | `String` | Path to the native kernel source file (e.g., an OpenCL C `.cl` file). |
+  | `accessorParameters` | `AccessorParameters` | Describes read/write access mode for each kernel parameter. |
+</ParamField>
+
+<ParamField path="prebuiltTask(String id, String entryPoint, String filename, AccessorParameters accessorParameters, int[] atomics)" type="TaskGraph">
+  Variant of `prebuiltTask()` that additionally supplies an atomics region (`int[]`) for kernels that use atomic operations on a pre-allocated integer buffer.
+
+  | Parameter | Type | Description |
+  |-----------|------|-------------|
+  | `id` | `String` | Unique task identifier. |
+  | `entryPoint` | `String` | Kernel entry-point name. |
+  | `filename` | `String` | Path to the native kernel source file. |
+  | `accessorParameters` | `AccessorParameters` | Access mode descriptors for each parameter. |
+  | `atomics` | `int[]` | Integer array allocated for atomic operations within the kernel. |
 </ParamField>
 
 ---

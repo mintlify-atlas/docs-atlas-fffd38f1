@@ -1,7 +1,7 @@
 ---
 title: "Extending TornadoVM with Custom Native Library Providers"
 sidebarTitle: "Extending"
-description: "Build a plug-in native library provider for TornadoVM's ServiceLoader SPI — no runtime core changes needed — modelled on the cuBLAS and cuDNN providers."
+description: "Build a plug-in native library provider for TornadoVM's ServiceLoader SPI — no core changes needed — modelled on the cuBLAS and cuDNN providers."
 ---
 
 TornadoVM's hybrid API is intentionally open: any vendor-optimized native GPU library can be plugged in as a **library provider** without touching a single line of the core runtime. The extension point is a standard `java.util.ServiceLoader` Service Provider Interface (SPI) — your module declares what it provides, the runtime discovers it automatically, and library tasks in a `TaskGraph` dispatch through it just like the built-in cuBLAS, cuDNN, cuFFT, cuSPARSE, and CUTLASS providers. This page walks through the complete four-step process and documents every SPI type, contract, and layout detail you need to build a production-quality provider.
@@ -398,7 +398,7 @@ tornado-unittests/src/main/java/uk/ac/manchester/tornado/unittests/
 ├── cudnn/
 │   └── TestCuDnn.java           ← conv2d, pooling, SDPA
 ├── cusparse/
-│   └── TestCuSparse.java        ← SpMV, SpMM
+│   └── TestCusparse.java        ← SpMV, SpMM
 └── cutlass/
     └── TestCutlass.java         ← SGEMM, HGEMM, fused bias+ReLU/GELU
 ```
@@ -415,5 +415,5 @@ tornado --enableProfiler console \
 ```
 
 <Tip>
-  Add your provider's test class to the same package convention (`uk.ac.manchester.tornado.unittests.<yourlib>/`) and annotate CUDA-only tests with `@TornadoDeviceType(deviceType = TornadoDeviceType.GPU)` so they are automatically skipped on non-CUDA devices.
+  Add your provider's test class to the same package convention (`uk.ac.manchester.tornado.unittests.<yourlib>/`) and guard CUDA-only tests with a `@Before` method that checks `getTornadoRuntime().getDefaultDevice().getTornadoVMBackend()` and throws a typed `TornadoVMCUDANotSupported` exception when the backend is not CUDA. The test runner counts that as `[UNSUPPORTED]` rather than a failure — follow the pattern in `TestCuBlas.cuBlasMustBeAvailable()`.
 </Tip>

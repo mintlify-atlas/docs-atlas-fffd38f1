@@ -79,6 +79,11 @@ All fields are `public final Integer` and are re-bound by the TornadoVM JIT to t
   OpenCL: `get_group_id(1)` · CUDA: `blockIdx.y`
 </ResponseField>
 
+<ResponseField name="groupIdz" type="Integer">
+  Index of the current workgroup in the Z dimension.  
+  OpenCL: `get_group_id(2)` · CUDA: `blockIdx.z`
+</ResponseField>
+
 ### Global Grid Sizes
 
 <ResponseField name="globalGroupSizeX" type="Integer">
@@ -187,6 +192,16 @@ Atomic operations are essential for concurrent accumulation and histogram comput
 <ParamField path="atomicAdd(LongArray array, int index, long val)" type="void">
   Atomically adds `val` to `array[index]` in global memory (64-bit).  
   CUDA: `atomicAdd(long long* address, long long val)`
+</ParamField>
+
+<ParamField path="atomicAdd(FloatArray array, int index, float val)" type="void">
+  Atomically adds `val` to `array[index]` in global device memory (32-bit float).  
+  CUDA: `atomicAdd(float* address, float val)`
+</ParamField>
+
+<ParamField path="atomicAdd(DoubleArray array, int index, double val)" type="void">
+  Atomically adds `val` to `array[index]` in global device memory (64-bit double).  
+  CUDA: `atomicAdd(double* address, double val)`
 </ParamField>
 
 <ParamField path="atomicCAS(int[] array, int index, int expected, int value)" type="int">

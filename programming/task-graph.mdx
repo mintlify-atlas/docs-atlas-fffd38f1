@@ -121,12 +121,13 @@ The `DataTransferMode` enum controls when TornadoVM actually moves data between 
     ```
   </Tab>
   <Tab title="UNDER_DEMAND">
-    Available on `transferToHost`. The result array is **not** automatically copied back; instead you call `transferToHost` on the `ImmutableTaskGraph` manually. Useful when running many iterations and only needing results occasionally.
+    Available on `transferToHost`. The result array is **not** automatically copied back after each execution; instead you call `transferToHost` on the `TornadoExecutionResult` object when you actually need the data. Useful when running many iterations and only needing results occasionally.
 
     ```java
     tg.transferToHost(DataTransferMode.UNDER_DEMAND, resultArray);
     // ... later, when you actually need the data:
-    itg.transferToHost(resultArray);
+    TornadoExecutionResult result = plan.execute();
+    result.transferToHost(resultArray);
     ```
   </Tab>
 </Tabs>
@@ -325,11 +326,11 @@ TornadoProfilerResult profiler = result.getProfilerResult();
 // Kernel execution time in nanoseconds
 long kernelNs = profiler.getDeviceKernelTime();
 
-// Host-to-device copy time
-long h2dNs   = profiler.getDataTransferHostToDeviceTime();
+// Host-to-device copy time (device write time)
+long h2dNs   = profiler.getDeviceWriteTime();
 
-// Device-to-host copy time
-long d2hNs   = profiler.getDataTransferDeviceToHostTime();
+// Device-to-host copy time (device read time)
+long d2hNs   = profiler.getDeviceReadTime();
 
 System.out.printf("Kernel: %.3f ms%n", kernelNs / 1e6);
 ```
